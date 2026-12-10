@@ -16,35 +16,41 @@ import net.minecraft.world.GameMode;
 import net.minecraft.world.RaycastContext;
 
 import java.util.EnumSet;
+import java.util.List;
 
 public class ImmortalSnailGoal extends Goal {
     private static final double TARGET_RANGE = 64.0;
     private static final double CHASE_SPEED = 0.85;
     private static final double WATER_SPEED = 0.16;
     private static final double WALL_CLIMB_SPEED = 0.18;
-    private static final double WALL_CLIMB_HORIZONTAL_SPEED = 0.035;
+    private static final double WALL_CLIMB_HORIZONTAL_SPEED = 0.08;
     private static final double KILL_HORIZONTAL_EXPANSION = 0.75;
     private static final double KILL_VERTICAL_EXPANSION = 0.65;
     private static final double MAX_BREAK_DISTANCE = 2.6;
     private static final float MAX_BREAK_HARDNESS = 4.5F;
-    private static final int REPATH_INTERVAL = 10;
-    private static final int VERTICAL_REPATH_INTERVAL = 5;
     private static final int BLOCK_BREAK_INTERVAL = 20;
     private static final int STUCK_TICKS_BEFORE_BREAK = 20;
-    private static final double HORIZONTAL_PROGRESS_SQUARED = 0.04;
+    private static final double HORIZONTAL_PROGRESS_SQUARED = 0.0064;
     private static final double VERTICAL_CLIMB_PROGRESS = 0.12;
-    private static final int VERTICAL_TARGET_THRESHOLD = 4;
 
     private final ArmadilloEntity snail;
+    private final ImmortalSnailPathfinder pathfinder;
+
     private ServerPlayerEntity target;
-    private int repathCooldown;
+    private List<ImmortalSnailPathfinder.Waypoint> plannedPath = List.of();
+    private int waypointIndex;
+    private int planningCooldown;
+    private int waterRepathCooldown;
     private int blockBreakCooldown;
     private int ticksWithoutProgress;
     private Vec3d lastProgressPosition;
+    private BlockPos lastPlannedTarget;
+    private boolean routeFailed;
     private boolean wallClimbing;
 
     public ImmortalSnailGoal(ArmadilloEntity snail) {
         this.snail = snail;
+        this.pathfinder = new ImmortalSnailPathfinder(snail);
         this.setControls(EnumSet.of(Control.MOVE, Control.LOOK));
     }
 
@@ -100,10 +106,15 @@ public class ImmortalSnailGoal extends Goal {
 
     @Override
     public void start() {
-        repathCooldown = 0;
+        plannedPath = List.of();
+        waypointIndex = 0;
+        planningCooldown = 0;
+        waterRepathCooldown = 0;
         blockBreakCooldown = 0;
         ticksWithoutProgress = 0;
         lastProgressPosition = snail.getPos();
+        lastPlannedTarget = null;
+        routeFailed = false;
         wallClimbing = false;
         snail.setNoGravity(false);
     }
@@ -111,6 +122,7 @@ public class ImmortalSnailGoal extends Goal {
     @Override
     public void stop() {
         target = null;
+        plannedPath = List.of();
         snail.getNavigation().stop();
         snail.setSwimming(false);
         snail.setNoGravity(false);
@@ -130,22 +142,26 @@ public class ImmortalSnailGoal extends Goal {
             blockBreakCooldown--;
         }
 
-        if (--repathCooldown <= 0) {
-            int verticalDifference = Math.abs(target.getBlockY() - snail.getBlockY());
-            repathCooldown = verticalDifference >= VERTICAL_TARGET_THRESHOLD
-                ? VERTICAL_REPATH_INTERVAL
-                : REPATH_INTERVAL;
-            updatePathOrBreakObstacle();
-        }
-
         if (snail.isTouchingWater()) {
+            // Keep vanilla's swimming path in water. The custom 3D planner takes
+            // over again as soon as the snail leaves the water.
+            plannedPath = List.of();
+            waypointIndex = 0;
+            routeFailed = false;
             wallClimbing = false;
             snail.setNoGravity(false);
             snail.setSwimming(true);
+
+            if (--waterRepathCooldown <= 0) {
+                snail.getNavigation().startMovingTo(target, CHASE_SPEED);
+                waterRepathCooldown = 10;
+            }
+
             followCurrentPathThroughWater();
         } else {
             snail.setSwimming(false);
-            updateWallClimbing();
+            updatePlannedPath();
+            followPlannedPathOrFallback();
         }
 
         updateProgressTracking();
@@ -158,66 +174,137 @@ public class ImmortalSnailGoal extends Goal {
         }
     }
 
-    private void updateProgressTracking() {
-        Vec3d current = snail.getPos();
-        if (lastProgressPosition == null) {
-            lastProgressPosition = current;
-            ticksWithoutProgress = 0;
+    private void updatePlannedPath() {
+        if (!(snail.getWorld() instanceof ServerWorld serverWorld)) {
             return;
         }
 
-        double horizontalDistanceSquared = new Vec3d(
-            current.x - lastProgressPosition.x,
-            0.0,
-            current.z - lastProgressPosition.z
-        ).lengthSquared();
+        if (planningCooldown > 0) {
+            planningCooldown--;
+        }
 
-        boolean horizontalProgress = horizontalDistanceSquared >= HORIZONTAL_PROGRESS_SQUARED;
-        boolean verticalClimbProgress = wallClimbing
-            && Math.abs(current.y - lastProgressPosition.y) >= VERTICAL_CLIMB_PROGRESS;
+        BlockPos targetBlock = target.getBlockPos();
+        boolean targetChangedBlock = lastPlannedTarget == null || !lastPlannedTarget.equals(targetBlock);
+        boolean pathFinished = !plannedPath.isEmpty() && waypointIndex >= plannedPath.size();
+        boolean shouldReplan = targetChangedBlock
+            || (plannedPath.isEmpty() && planningCooldown <= 0)
+            || (pathFinished && planningCooldown <= 0)
+            || (ticksWithoutProgress >= STUCK_TICKS_BEFORE_BREAK && planningCooldown <= 0);
 
-        if (horizontalProgress || verticalClimbProgress) {
-            lastProgressPosition = current;
+        if (!shouldReplan) {
+            return;
+        }
+
+        plannedPath = pathfinder.findPath(serverWorld, target);
+        lastPlannedTarget = targetBlock;
+        waypointIndex = plannedPath.size() > 1 ? 1 : 0;
+        routeFailed = plannedPath.isEmpty();
+
+        int verticalDifference = Math.abs(target.getBlockY() - snail.getBlockY());
+        planningCooldown = verticalDifference >= 4 ? 10 : 20;
+
+        snail.getNavigation().stop();
+
+        if (!routeFailed) {
             ticksWithoutProgress = 0;
         } else {
-            ticksWithoutProgress++;
+            // SpiderNavigation remains as a fallback if the custom search cannot
+            // find a supported 3D route in the current terrain.
+            snail.getNavigation().startMovingTo(target, CHASE_SPEED);
         }
     }
 
-    private void updatePathOrBreakObstacle() {
-        if (target == null || !(snail.getWorld() instanceof ServerWorld serverWorld)) {
+    private void followPlannedPathOrFallback() {
+        if (routeFailed || plannedPath.isEmpty()) {
+            followSpiderFallback();
+
+            if (routeFailed
+                && !snail.isTouchingWater()
+                && !wallClimbing
+                && !snail.horizontalCollision
+                && ticksWithoutProgress >= STUCK_TICKS_BEFORE_BREAK
+                && blockBreakCooldown <= 0
+                && snail.getWorld() instanceof ServerWorld serverWorld) {
+
+                boolean removedBlock = tryBreakBlockDirectlyAhead(serverWorld);
+                blockBreakCooldown = BLOCK_BREAK_INTERVAL;
+
+                if (removedBlock) {
+                    ticksWithoutProgress = 0;
+                    lastProgressPosition = snail.getPos();
+                    plannedPath = List.of();
+                    planningCooldown = 0;
+                } else {
+                    ticksWithoutProgress = STUCK_TICKS_BEFORE_BREAK / 2;
+                }
+            }
             return;
         }
 
-        // Important: SpiderNavigation.startMovingTo also handles the no-path case.
-        // It remembers the target block and lets the spider-style move control climb
-        // toward it after ordinary ground pathfinding has reached its limit.
-        // Calling findPathTo() followed by stop() bypassed that vanilla fallback.
-        snail.getNavigation().startMovingTo(target, CHASE_SPEED);
+        while (waypointIndex < plannedPath.size()) {
+            ImmortalSnailPathfinder.Waypoint waypoint = plannedPath.get(waypointIndex);
+            Vec3d point = pathfinder.getWaypointPosition(waypoint);
 
-        Path path = snail.getNavigation().getCurrentPath();
-        boolean pathReachesTarget = path != null && path.reachesTarget();
+            double dx = point.x - snail.getX();
+            double dz = point.z - snail.getZ();
+            double dy = point.y - snail.getY();
 
-        if (!pathReachesTarget
-            && !snail.isTouchingWater()
-            && !wallClimbing
-            && !snail.horizontalCollision
-            && ticksWithoutProgress >= STUCK_TICKS_BEFORE_BREAK
-            && blockBreakCooldown <= 0) {
-
-            boolean removedBlock = tryBreakBlockDirectlyAhead(serverWorld);
-            blockBreakCooldown = BLOCK_BREAK_INTERVAL;
-
-            if (removedBlock) {
-                ticksWithoutProgress = 0;
-                lastProgressPosition = snail.getPos();
+            if (dx * dx + dz * dz <= 0.0256 && Math.abs(dy) <= 0.20) {
+                waypointIndex++;
             } else {
-                ticksWithoutProgress = STUCK_TICKS_BEFORE_BREAK / 2;
+                break;
             }
+        }
+
+        if (waypointIndex >= plannedPath.size()) {
+            return;
+        }
+
+        ImmortalSnailPathfinder.Waypoint waypoint = plannedPath.get(waypointIndex);
+        Vec3d destination = pathfinder.getWaypointPosition(waypoint);
+
+        double dx = destination.x - snail.getX();
+        double dy = destination.y - snail.getY();
+        double dz = destination.z - snail.getZ();
+        double horizontalLength = Math.sqrt(dx * dx + dz * dz);
+
+        boolean needsClimbing = waypoint.wallFace() != null || Math.abs(dy) > 0.25;
+
+        if (needsClimbing) {
+            wallClimbing = true;
+            snail.setNoGravity(true);
+            snail.setJumping(false);
+
+            double velocityX = 0.0;
+            double velocityZ = 0.0;
+
+            if (horizontalLength > 0.001) {
+                velocityX = dx / horizontalLength * WALL_CLIMB_HORIZONTAL_SPEED;
+                velocityZ = dz / horizontalLength * WALL_CLIMB_HORIZONTAL_SPEED;
+            }
+
+            double velocityY = 0.0;
+            if (dy > 0.20) {
+                velocityY = WALL_CLIMB_SPEED;
+            } else if (dy < -0.20) {
+                velocityY = -WALL_CLIMB_SPEED * 0.75;
+            }
+
+            snail.setVelocity(velocityX, velocityY, velocityZ);
+        } else {
+            wallClimbing = false;
+            snail.setNoGravity(false);
+            snail.setJumping(false);
+            snail.getMoveControl().moveTo(
+                destination.x,
+                destination.y,
+                destination.z,
+                CHASE_SPEED
+            );
         }
     }
 
-    private void updateWallClimbing() {
+    private void followSpiderFallback() {
         Path path = snail.getNavigation().getCurrentPath();
 
         boolean pathNeedsHigherStep = path != null
@@ -256,6 +343,32 @@ public class ImmortalSnailGoal extends Goal {
         } else {
             snail.setNoGravity(false);
             snail.setJumping(false);
+        }
+    }
+
+    private void updateProgressTracking() {
+        Vec3d current = snail.getPos();
+        if (lastProgressPosition == null) {
+            lastProgressPosition = current;
+            ticksWithoutProgress = 0;
+            return;
+        }
+
+        double horizontalDistanceSquared = new Vec3d(
+            current.x - lastProgressPosition.x,
+            0.0,
+            current.z - lastProgressPosition.z
+        ).lengthSquared();
+
+        boolean horizontalProgress = horizontalDistanceSquared >= HORIZONTAL_PROGRESS_SQUARED;
+        boolean verticalClimbProgress = wallClimbing
+            && Math.abs(current.y - lastProgressPosition.y) >= VERTICAL_CLIMB_PROGRESS;
+
+        if (horizontalProgress || verticalClimbProgress) {
+            lastProgressPosition = current;
+            ticksWithoutProgress = 0;
+        } else {
+            ticksWithoutProgress++;
         }
     }
 
