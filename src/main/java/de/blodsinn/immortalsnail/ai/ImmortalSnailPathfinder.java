@@ -56,18 +56,10 @@ public final class ImmortalSnailPathfinder {
     }
 
     public List<Waypoint> findPath(ServerWorld world, PlayerEntity target) {
-        // Prefer ordinary ground and connected-wall paths. Detached-platform
-        // climbs are attempted only if the normal search cannot find a route.
-        List<Waypoint> normalPath = findPath(world, target, false);
-        if (!normalPath.isEmpty()) return normalPath;
-        return findPath(world, target, true);
+        return findPathInternal(world, target);
     }
 
-    private List<Waypoint> findPath(
-        ServerWorld world,
-        PlayerEntity target,
-        boolean allowFloatingPlatformFallback
-    ) {
+    private List<Waypoint> findPathInternal(ServerWorld world, PlayerEntity target) {
         BlockPos start = snail.getBlockPos();
         BlockPos targetPos = target.getBlockPos();
 
@@ -127,7 +119,7 @@ public final class ImmortalSnailPathfinder {
             }
 
             for (OpenNode neighbor : getNeighbors(
-                world, current, target, bounds, stateCache, allowFloatingPlatformFallback
+                world, current, target, bounds, stateCache
             )) {
                 Waypoint next = neighbor.waypoint();
                 double nextCost = bestKnownCost + neighbor.cost();
@@ -186,8 +178,7 @@ public final class ImmortalSnailPathfinder {
         Waypoint current,
         PlayerEntity target,
         Bounds bounds,
-        Map<BlockPos, List<Waypoint>> stateCache,
-        boolean allowFloatingPlatformFallback
+        Map<BlockPos, List<Waypoint>> stateCache
     ) {
         List<OpenNode> result = new ArrayList<>();
         BlockPos pos = current.pos();
@@ -215,23 +206,6 @@ public final class ImmortalSnailPathfinder {
                 }
             }
 
-            // Connect to the side of floating platforms even if their wall does
-            // not extend down to the floor. The segment must be collision-free.
-            if (allowFloatingPlatformFallback && target.getY() > pos.getY() + 1.5) {
-                for (Direction direction : HORIZONTAL_DIRECTIONS) {
-                    for (int dy = 2; dy <= 24; dy++) {
-                        BlockPos nextPos = pos.offset(direction).add(0, dy, 0);
-                        if (!bounds.contains(nextPos)) continue;
-                        for (Waypoint next : getStatesAt(world, nextPos, stateCache)) {
-                            if (next.wallFace() != null
-                                && isFloatingPlatformEdge(world, next)
-                                && hasClearClimbCorridor(world, current, next)) {
-                                addNeighbor(result, next, 2.0 + dy * 0.18, target);
-                            }
-                        }
-                    }
-                }
-            }
         } else {
             // While attached to a wall, move vertically on that same face.
             for (int dy : new int[]{-1, 1}) {
@@ -280,44 +254,6 @@ public final class ImmortalSnailPathfinder {
         PlayerEntity target
     ) {
         result.add(new OpenNode(waypoint, moveCost, heuristic(waypoint, target)));
-    }
-
-    private boolean isFloatingPlatformEdge(ServerWorld world, Waypoint waypoint) {
-        Direction face = waypoint.wallFace();
-        if (face == null) return false;
-
-        // The block forming the climbable face must be the bottom edge of a
-        // horizontal platform: solid at this level, but no solid continuation
-        // directly underneath. This rejects ordinary tower walls, whose side
-        // blocks continue downward, while retaining detached platform edges.
-        BlockPos sideBlock = waypoint.pos().offset(face);
-        BlockPos belowSideBlock = sideBlock.down();
-        if (!world.isChunkLoaded(belowSideBlock.getX() >> 4, belowSideBlock.getZ() >> 4)) {
-            return false;
-        }
-
-        BlockState sideState = world.getBlockState(sideBlock);
-        BlockState belowState = world.getBlockState(belowSideBlock);
-        return sideState.isSolidBlock(world, sideBlock)
-            && !belowState.isSolidBlock(world, belowSideBlock);
-    }
-
-    private boolean hasClearClimbCorridor(ServerWorld world, Waypoint from, Waypoint to) {
-        Vec3d start = getWaypointPosition(from);
-        Vec3d end = getWaypointPosition(to);
-        double distance = Math.sqrt(start.squaredDistanceTo(end));
-        int samples = Math.max(2, (int) Math.ceil(distance * 2.0));
-        double half = snail.getWidth() * 0.5;
-        for (int i = 1; i < samples; i++) {
-            double t = (double) i / samples;
-            double x = start.x + (end.x - start.x) * t;
-            double y = start.y + (end.y - start.y) * t;
-            double z = start.z + (end.z - start.z) * t;
-            Box sample = new Box(x - half, y, z - half,
-                x + half, y + snail.getHeight(), z + half);
-            if (!world.isSpaceEmpty(snail, sample)) return false;
-        }
-        return true;
     }
 
     private List<Waypoint> getStatesAt(
