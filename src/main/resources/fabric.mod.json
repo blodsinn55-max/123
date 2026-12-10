@@ -5,7 +5,7 @@
   "name": "Immortal Snail",
   "description": "A server-side immortal snail that hunts the nearest player.",
   "authors": ["Blodsinn"],
-  "environment": "server",
+  "environment": "*",
   "entrypoints": { "main": ["de.blodsinn.immortalsnail.ImmortalSnail"] },
   "mixins": ["immortal_snail.mixins.json"],
   "depends": {
