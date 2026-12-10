@@ -22,14 +22,14 @@ public class ImmortalSnailGoal extends Goal {
     private static final double CHASE_SPEED = 0.85;
     private static final double WATER_SPEED = 0.16;
     private static final double WALL_CLIMB_SPEED = 0.18;
-    private static final double WALL_CLIMB_HORIZONTAL_SPEED = 0.045;
+    private static final double WALL_CLIMB_HORIZONTAL_SPEED = 0.035;
     private static final double KILL_HORIZONTAL_EXPANSION = 0.75;
     private static final double KILL_VERTICAL_EXPANSION = 0.65;
     private static final double MAX_BREAK_DISTANCE = 2.6;
     private static final float MAX_BREAK_HARDNESS = 4.5F;
     private static final int REPATH_INTERVAL = 10;
-    private static final int BLOCK_BREAK_INTERVAL = 30;
-    private static final int STUCK_TICKS_BEFORE_BREAK = 100;
+    private static final int BLOCK_BREAK_INTERVAL = 20;
+    private static final int STUCK_TICKS_BEFORE_BREAK = 20;
     private static final double HORIZONTAL_PROGRESS_SQUARED = 0.04;
     private static final double VERTICAL_CLIMB_PROGRESS = 0.12;
 
@@ -103,7 +103,6 @@ public class ImmortalSnailGoal extends Goal {
         ticksWithoutProgress = 0;
         lastProgressPosition = snail.getPos();
         wallClimbing = false;
-        snail.getNavigation().setCanSwim(true);
         snail.setNoGravity(false);
     }
 
@@ -113,6 +112,7 @@ public class ImmortalSnailGoal extends Goal {
         snail.getNavigation().stop();
         snail.setSwimming(false);
         snail.setNoGravity(false);
+        snail.setJumping(false);
         wallClimbing = false;
     }
 
@@ -187,8 +187,6 @@ public class ImmortalSnailGoal extends Goal {
         Path path = snail.getNavigation().findPathTo(target, 0);
         boolean pathReachesTarget = path != null && path.reachesTarget();
 
-        // Keep following a partial path. A partial path is not a reason to break
-        // immediately, but it must not suppress the stuck/obstacle check forever.
         if (path != null) {
             snail.getNavigation().startMovingAlong(path, CHASE_SPEED);
         } else {
@@ -214,15 +212,20 @@ public class ImmortalSnailGoal extends Goal {
 
     private void updateWallClimbing() {
         Path path = snail.getNavigation().getCurrentPath();
+
         boolean pathNeedsHigherStep = path != null
             && !path.isFinished()
             && path.getNodePosition(snail).y > snail.getY() + 0.45;
 
         boolean targetIsHigher = target.getY() > snail.getY() + 0.45;
-        wallClimbing = snail.horizontalCollision && (targetIsHigher || pathNeedsHigherStep);
+        boolean wallBlocksTarget = hasSolidBlockBetweenSnailAndTarget();
+
+        wallClimbing = snail.horizontalCollision
+            && (targetIsHigher || pathNeedsHigherStep || wallBlocksTarget);
 
         if (wallClimbing) {
             snail.setNoGravity(true);
+            snail.setJumping(false);
 
             Vec3d horizontalTarget = path != null && !path.isFinished()
                 ? path.getNodePosition(snail)
@@ -245,7 +248,23 @@ public class ImmortalSnailGoal extends Goal {
             );
         } else {
             snail.setNoGravity(false);
+            snail.setJumping(false);
         }
+    }
+
+    private boolean hasSolidBlockBetweenSnailAndTarget() {
+        Vec3d start = snail.getPos().add(0.0, snail.getHeight() * 0.55, 0.0);
+        Vec3d end = target.getPos().add(0.0, target.getHeight() * 0.5, 0.0);
+
+        BlockHitResult hit = snail.getWorld().raycast(new RaycastContext(
+            start,
+            end,
+            RaycastContext.ShapeType.COLLIDER,
+            RaycastContext.FluidHandling.NONE,
+            snail
+        ));
+
+        return hit.getType() == HitResult.Type.BLOCK;
     }
 
     private void followCurrentPathThroughWater() {

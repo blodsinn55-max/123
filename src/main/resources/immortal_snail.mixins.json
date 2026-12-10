@@ -2,6 +2,13 @@
   "required": true,
   "package": "de.blodsinn.immortalsnail.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["MobEntityMixin", "MobEntityAccessor", "BrainMixin"],
-  "injectors": { "defaultRequire": 1 }
+  "mixins": [
+    "MobEntityMixin",
+    "MobEntityAccessor",
+    "LivingEntityMixin",
+    "JumpControlMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }
