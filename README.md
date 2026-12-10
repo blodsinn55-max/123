@@ -2,16 +2,17 @@
 
 A server-side Fabric mod for Minecraft Java 1.21.1.
 
-## Version 0.4.0
+## Version 0.4.1
 
 - Adds the /immortalsnail summon command.
 - Spawns a baby armadillo with the hidden command tag immortal_snail.
 - Only that tagged armadillo is invulnerable and uses Minecraft's normal navigation/pathfinding.
 - Targets only players whose game mode is Survival.
-- The chase uses a larger final contact range so it does not stop at the edge of the player's block.
-- The vanilla navigator is configured to allow swimming. In water, a small velocity assist follows the current path node instead of steering directly toward the player.
-- Partial paths are followed and are not treated as an immediate reason to break blocks.
-- Blocks are considered only after no movement for 5 seconds and no path at all. The snail only attempts to break a directly ray-hit, nearby, suitable obstruction.
+- Uses the vanilla navigator in water and follows its current path node with a small swimming velocity assist.
+- Uses an expanded contact check so the snail does not stop at the edge of the player's block.
+- Follows incomplete/partial paths instead of abandoning them.
+- If the path is incomplete and the snail has made no horizontal progress for 5 seconds, it checks the block directly between itself and its target and can break one nearby, suitable obstruction.
+- Jumping in place does not reset the stuck timer.
 - Block breaking is limited to blocks with hardness 0–4.5. Blocks with block entities, fluids, ores, ancient debris, command/structure blocks, portals, bedrock and barriers are excluded.
 - Only one block can be broken per 30 ticks.
 - On physical contact, it kills the target and removes itself.
@@ -34,4 +35,4 @@ Run gradle build with Gradle 8.10.2 and Java 21. The JAR is created in build/lib
 
 ## Current limitations
 
-It does not climb walls or crawl on ceilings. The model is still the vanilla baby armadillo. Block breaking is deliberately restricted to directly obstructing blocks.
+It does not climb walls or crawl on ceilings. The model is still the vanilla baby armadillo.

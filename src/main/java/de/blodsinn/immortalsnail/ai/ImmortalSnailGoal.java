@@ -28,20 +28,18 @@ public class ImmortalSnailGoal extends Goal {
     private static final int REPATH_INTERVAL = 10;
     private static final int BLOCK_BREAK_INTERVAL = 30;
     private static final int STUCK_TICKS_BEFORE_BREAK = 100;
-    private static final double PROGRESS_DISTANCE_SQUARED = 0.04;
+    private static final double HORIZONTAL_PROGRESS_SQUARED = 0.04;
 
     private final ArmadilloEntity snail;
     private ServerPlayerEntity target;
     private int repathCooldown;
     private int blockBreakCooldown;
-    private int ticksWithoutProgress;
-    private Vec3d lastProgressPosition;
+    private int ticksWithoutHorizontalProgress;
+    private Vec3d lastHorizontalPosition;
 
     public ImmortalSnailGoal(ArmadilloEntity snail) {
         this.snail = snail;
         this.setControls(EnumSet.of(Control.MOVE, Control.LOOK));
-
-        // Let the vanilla path navigator plan routes through water as well.
         this.snail.getNavigation().setCanSwim(true);
     }
 
@@ -83,7 +81,6 @@ public class ImmortalSnailGoal extends Goal {
         if (!isOurSnail()) {
             return false;
         }
-
         target = findNearestSurvivalPlayer();
         return target != null;
     }
@@ -100,8 +97,8 @@ public class ImmortalSnailGoal extends Goal {
     public void start() {
         repathCooldown = 0;
         blockBreakCooldown = 0;
-        ticksWithoutProgress = 0;
-        lastProgressPosition = snail.getPos();
+        ticksWithoutHorizontalProgress = 0;
+        lastHorizontalPosition = getHorizontalPosition();
     }
 
     @Override
@@ -136,8 +133,6 @@ public class ImmortalSnailGoal extends Goal {
             snail.setSwimming(false);
         }
 
-        // Reaching the same block as the player is not enough: use a generous
-        // collision check so the snail keeps closing the final small gap.
         if (snail.getBoundingBox()
             .expand(KILL_HORIZONTAL_EXPANSION, KILL_VERTICAL_EXPANSION, KILL_HORIZONTAL_EXPANSION)
             .intersects(target.getBoundingBox())) {
@@ -146,15 +141,20 @@ public class ImmortalSnailGoal extends Goal {
         }
     }
 
-    private void updateProgressTracking() {
-        Vec3d currentPosition = snail.getPos();
+    private Vec3d getHorizontalPosition() {
+        return new Vec3d(snail.getX(), 0.0, snail.getZ());
+    }
 
-        if (lastProgressPosition == null
-            || currentPosition.squaredDistanceTo(lastProgressPosition) >= PROGRESS_DISTANCE_SQUARED) {
-            lastProgressPosition = currentPosition;
-            ticksWithoutProgress = 0;
+    private void updateProgressTracking() {
+        Vec3d current = getHorizontalPosition();
+
+        // Ignore jumping in place: vertical movement must not reset the stuck timer.
+        if (lastHorizontalPosition == null
+            || current.squaredDistanceTo(lastHorizontalPosition) >= HORIZONTAL_PROGRESS_SQUARED) {
+            lastHorizontalPosition = current;
+            ticksWithoutHorizontalProgress = 0;
         } else {
-            ticksWithoutProgress++;
+            ticksWithoutHorizontalProgress++;
         }
     }
 
@@ -164,23 +164,33 @@ public class ImmortalSnailGoal extends Goal {
         }
 
         Path path = snail.getNavigation().findPathTo(target, 0);
+        boolean pathReachesTarget = path != null && path.reachesTarget();
 
-        // A partial path is still a usable path. Follow it instead of breaking
-        // blocks merely because the pathfinder has not reached the final target yet.
+        // Keep following a partial path. A partial path is not a reason to break
+        // immediately, but it must not suppress the stuck/obstacle check forever.
         if (path != null) {
             snail.getNavigation().startMovingAlong(path, CHASE_SPEED);
-            return;
+        } else {
+            snail.getNavigation().stop();
         }
 
-        snail.getNavigation().stop();
+        // Break only when the path is incomplete, the snail has made no
+        // horizontal progress for 5 seconds, and it is not simply swimming.
+        if (!pathReachesTarget
+            && !snail.isTouchingWater()
+            && ticksWithoutHorizontalProgress >= STUCK_TICKS_BEFORE_BREAK
+            && blockBreakCooldown <= 0) {
 
-        // Only consider breaking a block after the snail has genuinely made
-        // no progress for a while and the pathfinder returns no path at all.
-        if (ticksWithoutProgress >= STUCK_TICKS_BEFORE_BREAK && blockBreakCooldown <= 0) {
-            tryBreakBlockDirectlyAhead(serverWorld);
+            boolean removedBlock = tryBreakBlockDirectlyAhead(serverWorld);
             blockBreakCooldown = BLOCK_BREAK_INTERVAL;
-            ticksWithoutProgress = 0;
-            lastProgressPosition = snail.getPos();
+
+            if (removedBlock) {
+                ticksWithoutHorizontalProgress = 0;
+                lastHorizontalPosition = getHorizontalPosition();
+            } else {
+                // Retry after the cooldown; do not hammer the same position every repath.
+                ticksWithoutHorizontalProgress = STUCK_TICKS_BEFORE_BREAK / 2;
+            }
         }
     }
 
@@ -191,20 +201,16 @@ public class ImmortalSnailGoal extends Goal {
             return;
         }
 
-        // Follow the current vanilla path node, not the player position.
-        // The small velocity assist keeps the existing swimming speed while
-        // respecting corners and detours selected by pathfinding.
         Vec3d pathNode = path.getNodePosition(snail);
         Vec3d snailCenter = snail.getPos().add(0.0, snail.getHeight() * 0.5, 0.0);
         Vec3d direction = pathNode.add(0.0, snail.getHeight() * 0.5, 0.0).subtract(snailCenter);
 
         if (direction.lengthSquared() > 0.0001) {
-            Vec3d waterVelocity = direction.normalize().multiply(WATER_SPEED);
-            snail.setVelocity(waterVelocity);
+            snail.setVelocity(direction.normalize().multiply(WATER_SPEED));
         }
     }
 
-    private void tryBreakBlockDirectlyAhead(ServerWorld world) {
+    private boolean tryBreakBlockDirectlyAhead(ServerWorld world) {
         Vec3d start = snail.getPos().add(0.0, snail.getHeight() * 0.55, 0.0);
         Vec3d end = target.getPos().add(0.0, target.getHeight() * 0.5, 0.0);
 
@@ -217,19 +223,16 @@ public class ImmortalSnailGoal extends Goal {
         ));
 
         if (hit.getType() != HitResult.Type.BLOCK) {
-            return;
+            return false;
         }
 
         BlockPos hitPos = hit.getBlockPos();
 
-        // Never clear blocks that are not immediately in the snail's way.
         if (snail.squaredDistanceTo(Vec3d.ofCenter(hitPos)) > MAX_BREAK_DISTANCE * MAX_BREAK_DISTANCE) {
-            return;
+            return false;
         }
 
-        if (isBreakable(world, hitPos)) {
-            world.breakBlock(hitPos, true, snail);
-        }
+        return isBreakable(world, hitPos) && world.breakBlock(hitPos, true, snail);
     }
 
     private boolean isBreakable(ServerWorld world, BlockPos pos) {
