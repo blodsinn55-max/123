@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "immortal_snail",
+  "version": "${version}",
+  "name": "Immortal Snail",
+  "description": "A server-side immortal snail that hunts the nearest player.",
+  "authors": ["Blodsinn"],
+  "environment": "server",
+  "entrypoints": { "main": ["de.blodsinn.immortalsnail.ImmortalSnail"] },
+  "mixins": ["immortal_snail.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.5",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
