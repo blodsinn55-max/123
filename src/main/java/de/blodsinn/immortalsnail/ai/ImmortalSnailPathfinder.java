@@ -316,13 +316,11 @@ public final class ImmortalSnailPathfinder {
 
     private double heuristic(Waypoint waypoint, PlayerEntity target) {
         Vec3d point = getWaypointPosition(waypoint);
-        Box targetBox = target.getBoundingBox();
-
-        double reachX = targetBox.getXLength() * 0.5 + snail.getWidth() * 0.5
+        double reachX = target.getWidth() * 0.5 + snail.getWidth() * 0.5
             + KILL_HORIZONTAL_EXPANSION;
-        double reachY = targetBox.getYLength() * 0.5 + snail.getHeight() * 0.5
+        double reachY = target.getHeight() * 0.5 + snail.getHeight() * 0.5
             + KILL_VERTICAL_EXPANSION;
-        double reachZ = targetBox.getZLength() * 0.5 + snail.getWidth() * 0.5
+        double reachZ = target.getWidth() * 0.5 + snail.getWidth() * 0.5
             + KILL_HORIZONTAL_EXPANSION;
 
         double dx = Math.max(0.0, Math.abs(point.x - target.getX()) - reachX);

@@ -274,6 +274,9 @@ public class ImmortalSnailGoal extends Goal {
             wallClimbing = true;
             snail.setNoGravity(true);
             snail.setJumping(false);
+            // Cancel any previous ground MoveControl target so it cannot overwrite
+            // the manually controlled wall/ledge velocity later in this tick.
+            snail.getMoveControl().moveTo(destination.x, destination.y, destination.z, 0.0);
 
             double velocityX = 0.0;
             double velocityZ = 0.0;
