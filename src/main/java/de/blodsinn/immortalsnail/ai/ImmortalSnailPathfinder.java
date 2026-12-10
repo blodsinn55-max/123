@@ -56,6 +56,18 @@ public final class ImmortalSnailPathfinder {
     }
 
     public List<Waypoint> findPath(ServerWorld world, PlayerEntity target) {
+        // Prefer ordinary ground and connected-wall paths. Detached-platform
+        // climbs are attempted only if the normal search cannot find a route.
+        List<Waypoint> normalPath = findPath(world, target, false);
+        if (!normalPath.isEmpty()) return normalPath;
+        return findPath(world, target, true);
+    }
+
+    private List<Waypoint> findPath(
+        ServerWorld world,
+        PlayerEntity target,
+        boolean allowFloatingPlatformFallback
+    ) {
         BlockPos start = snail.getBlockPos();
         BlockPos targetPos = target.getBlockPos();
 
@@ -115,7 +127,7 @@ public final class ImmortalSnailPathfinder {
             }
 
             for (OpenNode neighbor : getNeighbors(
-                world, current, target, bounds, stateCache
+                world, current, target, bounds, stateCache, allowFloatingPlatformFallback
             )) {
                 Waypoint next = neighbor.waypoint();
                 double nextCost = bestKnownCost + neighbor.cost();
@@ -174,7 +186,8 @@ public final class ImmortalSnailPathfinder {
         Waypoint current,
         PlayerEntity target,
         Bounds bounds,
-        Map<BlockPos, List<Waypoint>> stateCache
+        Map<BlockPos, List<Waypoint>> stateCache,
+        boolean allowFloatingPlatformFallback
     ) {
         List<OpenNode> result = new ArrayList<>();
         BlockPos pos = current.pos();
@@ -204,7 +217,7 @@ public final class ImmortalSnailPathfinder {
 
             // Connect to the side of floating platforms even if their wall does
             // not extend down to the floor. The segment must be collision-free.
-            if (target.getY() > pos.getY() + 1.5) {
+            if (allowFloatingPlatformFallback && target.getY() > pos.getY() + 1.5) {
                 for (Direction direction : HORIZONTAL_DIRECTIONS) {
                     for (int dy = 2; dy <= 24; dy++) {
                         BlockPos nextPos = pos.offset(direction).add(0, dy, 0);

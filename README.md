@@ -2,7 +2,7 @@
 
 A server-side Fabric mod for Minecraft Java 1.21.1.
 
-## Version 0.8.0
+## Version 0.8.1
 
 - Adds the /immortalsnail summon command.
 - Spawns a baby armadillo with the hidden command tag immortal_snail.
