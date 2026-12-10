@@ -19,7 +19,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 public class ImmortalSnailGoal extends Goal {
-    private static final double TARGET_RANGE = 64.0;
+    private static final double TARGET_RANGE = 128.0;
     private static final double CHASE_SPEED = 0.85;
     private static final double WATER_SPEED = 0.16;
     private static final double WALL_CLIMB_SPEED = 0.18;
@@ -47,6 +47,7 @@ public class ImmortalSnailGoal extends Goal {
     private BlockPos lastPlannedTarget;
     private boolean routeFailed;
     private boolean wallClimbing;
+    private int climbingGraceTicks;
 
     public ImmortalSnailGoal(ArmadilloEntity snail) {
         this.snail = snail;
@@ -99,9 +100,9 @@ public class ImmortalSnailGoal extends Goal {
     @Override
     public boolean shouldContinue() {
         return isOurSnail()
-            && target != null
-            && isValidTarget(target)
-            && snail.squaredDistanceTo(target) <= TARGET_RANGE * TARGET_RANGE;
+            && ((target != null && isValidTarget(target)
+                    && snail.squaredDistanceTo(target) <= TARGET_RANGE * TARGET_RANGE)
+                || climbingGraceTicks > 0);
     }
 
     @Override
@@ -116,6 +117,7 @@ public class ImmortalSnailGoal extends Goal {
         lastPlannedTarget = null;
         routeFailed = false;
         wallClimbing = false;
+        climbingGraceTicks = 0;
         snail.setNoGravity(false);
     }
 
@@ -133,6 +135,7 @@ public class ImmortalSnailGoal extends Goal {
     @Override
     public void tick() {
         if (target == null || !isValidTarget(target)) {
+            maintainWallAttachmentWithoutTarget();
             return;
         }
 
@@ -272,6 +275,7 @@ public class ImmortalSnailGoal extends Goal {
 
         if (needsClimbing) {
             wallClimbing = true;
+            climbingGraceTicks = 30;
             snail.setNoGravity(true);
             snail.setJumping(false);
             // Cancel any previous ground MoveControl target so it cannot overwrite
@@ -296,7 +300,10 @@ public class ImmortalSnailGoal extends Goal {
             snail.setVelocity(velocityX, velocityY, velocityZ);
         } else {
             wallClimbing = false;
-            snail.setNoGravity(false);
+            if (climbingGraceTicks > 0) {
+                climbingGraceTicks--;
+            }
+            snail.setNoGravity(climbingGraceTicks > 0);
             snail.setJumping(false);
             snail.getMoveControl().moveTo(
                 destination.x,
@@ -346,6 +353,25 @@ public class ImmortalSnailGoal extends Goal {
         } else {
             snail.setNoGravity(false);
             snail.setJumping(false);
+        }
+    }
+
+    private void maintainWallAttachmentWithoutTarget() {
+        if (snail.horizontalCollision) {
+            climbingGraceTicks = 30;
+            wallClimbing = true;
+            snail.setNoGravity(true);
+            snail.setJumping(false);
+            snail.setVelocity(0.0, 0.0, 0.0);
+        } else if (climbingGraceTicks > 0) {
+            climbingGraceTicks--;
+            wallClimbing = true;
+            snail.setNoGravity(true);
+            snail.setJumping(false);
+            snail.setVelocity(0.0, 0.0, 0.0);
+        } else {
+            wallClimbing = false;
+            snail.setNoGravity(false);
         }
     }
 

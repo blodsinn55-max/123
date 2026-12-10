@@ -28,9 +28,9 @@ public final class ImmortalSnailPathfinder {
         Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST
     };
 
-    private static final int HORIZONTAL_MARGIN = 10;
-    private static final int VERTICAL_MARGIN = 6;
-    private static final int MAX_VISITED_NODES = 14000;
+    private static final int HORIZONTAL_MARGIN = 16;
+    private static final int VERTICAL_MARGIN = 32;
+    private static final int MAX_VISITED_NODES = 30000;
 
     private static final double KILL_HORIZONTAL_EXPANSION = 0.75;
     private static final double KILL_VERTICAL_EXPANSION = 0.65;
@@ -193,16 +193,27 @@ public final class ImmortalSnailPathfinder {
             for (Direction direction : HORIZONTAL_DIRECTIONS) {
                 for (int dy = -1; dy <= 1; dy++) {
                     BlockPos nextPos = pos.offset(direction).add(0, dy, 0);
-                    if (!bounds.contains(nextPos)) {
-                        continue;
-                    }
-
+                    if (!bounds.contains(nextPos)) continue;
                     for (Waypoint next : getStatesAt(world, nextPos, stateCache)) {
                         double moveCost = dy == 0 ? 1.0 : 1.55;
-                        if (next.wallFace() != null) {
-                            moveCost += 0.25;
-                        }
+                        if (next.wallFace() != null) moveCost += 0.25;
                         addNeighbor(result, next, moveCost, target);
+                    }
+                }
+            }
+
+            // Connect to the side of floating platforms even if their wall does
+            // not extend down to the floor. The segment must be collision-free.
+            if (target.getY() > pos.getY() + 1.5) {
+                for (Direction direction : HORIZONTAL_DIRECTIONS) {
+                    for (int dy = 2; dy <= 24; dy++) {
+                        BlockPos nextPos = pos.offset(direction).add(0, dy, 0);
+                        if (!bounds.contains(nextPos)) continue;
+                        for (Waypoint next : getStatesAt(world, nextPos, stateCache)) {
+                            if (next.wallFace() != null && hasClearClimbCorridor(world, current, next)) {
+                                addNeighbor(result, next, 2.0 + dy * 0.18, target);
+                            }
+                        }
                     }
                 }
             }
@@ -254,6 +265,24 @@ public final class ImmortalSnailPathfinder {
         PlayerEntity target
     ) {
         result.add(new OpenNode(waypoint, moveCost, heuristic(waypoint, target)));
+    }
+
+    private boolean hasClearClimbCorridor(ServerWorld world, Waypoint from, Waypoint to) {
+        Vec3d start = getWaypointPosition(from);
+        Vec3d end = getWaypointPosition(to);
+        double distance = Math.sqrt(start.squaredDistanceTo(end));
+        int samples = Math.max(2, (int) Math.ceil(distance * 2.0));
+        double half = snail.getWidth() * 0.5;
+        for (int i = 1; i < samples; i++) {
+            double t = (double) i / samples;
+            double x = start.x + (end.x - start.x) * t;
+            double y = start.y + (end.y - start.y) * t;
+            double z = start.z + (end.z - start.z) * t;
+            Box sample = new Box(x - half, y, z - half,
+                x + half, y + snail.getHeight(), z + half);
+            if (!world.isSpaceEmpty(snail, sample)) return false;
+        }
+        return true;
     }
 
     private List<Waypoint> getStatesAt(
