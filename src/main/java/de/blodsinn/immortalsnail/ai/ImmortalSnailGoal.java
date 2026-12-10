@@ -28,10 +28,12 @@ public class ImmortalSnailGoal extends Goal {
     private static final double MAX_BREAK_DISTANCE = 2.6;
     private static final float MAX_BREAK_HARDNESS = 4.5F;
     private static final int REPATH_INTERVAL = 10;
+    private static final int VERTICAL_REPATH_INTERVAL = 5;
     private static final int BLOCK_BREAK_INTERVAL = 20;
     private static final int STUCK_TICKS_BEFORE_BREAK = 20;
     private static final double HORIZONTAL_PROGRESS_SQUARED = 0.04;
     private static final double VERTICAL_CLIMB_PROGRESS = 0.12;
+    private static final int VERTICAL_TARGET_THRESHOLD = 4;
 
     private final ArmadilloEntity snail;
     private ServerPlayerEntity target;
@@ -129,7 +131,10 @@ public class ImmortalSnailGoal extends Goal {
         }
 
         if (--repathCooldown <= 0) {
-            repathCooldown = REPATH_INTERVAL;
+            int verticalDifference = Math.abs(target.getBlockY() - snail.getBlockY());
+            repathCooldown = verticalDifference >= VERTICAL_TARGET_THRESHOLD
+                ? VERTICAL_REPATH_INTERVAL
+                : REPATH_INTERVAL;
             updatePathOrBreakObstacle();
         }
 
@@ -184,17 +189,19 @@ public class ImmortalSnailGoal extends Goal {
             return;
         }
 
-        Path path = snail.getNavigation().findPathTo(target, 0);
-        boolean pathReachesTarget = path != null && path.reachesTarget();
+        // Important: SpiderNavigation.startMovingTo also handles the no-path case.
+        // It remembers the target block and lets the spider-style move control climb
+        // toward it after ordinary ground pathfinding has reached its limit.
+        // Calling findPathTo() followed by stop() bypassed that vanilla fallback.
+        snail.getNavigation().startMovingTo(target, CHASE_SPEED);
 
-        if (path != null) {
-            snail.getNavigation().startMovingAlong(path, CHASE_SPEED);
-        } else {
-            snail.getNavigation().stop();
-        }
+        Path path = snail.getNavigation().getCurrentPath();
+        boolean pathReachesTarget = path != null && path.reachesTarget();
 
         if (!pathReachesTarget
             && !snail.isTouchingWater()
+            && !wallClimbing
+            && !snail.horizontalCollision
             && ticksWithoutProgress >= STUCK_TICKS_BEFORE_BREAK
             && blockBreakCooldown <= 0) {
 
