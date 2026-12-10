@@ -210,7 +210,9 @@ public final class ImmortalSnailPathfinder {
                         BlockPos nextPos = pos.offset(direction).add(0, dy, 0);
                         if (!bounds.contains(nextPos)) continue;
                         for (Waypoint next : getStatesAt(world, nextPos, stateCache)) {
-                            if (next.wallFace() != null && hasClearClimbCorridor(world, current, next)) {
+                            if (next.wallFace() != null
+                                && isFloatingPlatformEdge(world, next)
+                                && hasClearClimbCorridor(world, current, next)) {
                                 addNeighbor(result, next, 2.0 + dy * 0.18, target);
                             }
                         }
@@ -265,6 +267,26 @@ public final class ImmortalSnailPathfinder {
         PlayerEntity target
     ) {
         result.add(new OpenNode(waypoint, moveCost, heuristic(waypoint, target)));
+    }
+
+    private boolean isFloatingPlatformEdge(ServerWorld world, Waypoint waypoint) {
+        Direction face = waypoint.wallFace();
+        if (face == null) return false;
+
+        // The block forming the climbable face must be the bottom edge of a
+        // horizontal platform: solid at this level, but no solid continuation
+        // directly underneath. This rejects ordinary tower walls, whose side
+        // blocks continue downward, while retaining detached platform edges.
+        BlockPos sideBlock = waypoint.pos().offset(face);
+        BlockPos belowSideBlock = sideBlock.down();
+        if (!world.isChunkLoaded(belowSideBlock.getX() >> 4, belowSideBlock.getZ() >> 4)) {
+            return false;
+        }
+
+        BlockState sideState = world.getBlockState(sideBlock);
+        BlockState belowState = world.getBlockState(belowSideBlock);
+        return sideState.isSolidBlock(world, sideBlock)
+            && !belowState.isSolidBlock(world, belowSideBlock);
     }
 
     private boolean hasClearClimbCorridor(ServerWorld world, Waypoint from, Waypoint to) {
