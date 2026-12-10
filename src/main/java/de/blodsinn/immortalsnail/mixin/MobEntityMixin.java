@@ -14,7 +14,7 @@ public abstract class MobEntityMixin {
     private void immortalSnail$addChaseGoal(CallbackInfo ci) {
         if ((Object) this instanceof ArmadilloEntity armadillo) {
             ((MobEntityAccessor) this).immortalSnail$getGoalSelector()
-                .add(1, new ImmortalSnailGoal(armadillo));
+                .add(0, new ImmortalSnailGoal(armadillo));
         }
     }
 }

@@ -21,6 +21,8 @@ public class ImmortalSnailGoal extends Goal {
     private static final double TARGET_RANGE = 64.0;
     private static final double CHASE_SPEED = 0.85;
     private static final double WATER_SPEED = 0.16;
+    private static final double WALL_CLIMB_SPEED = 0.18;
+    private static final double WALL_CLIMB_HORIZONTAL_SPEED = 0.045;
     private static final double KILL_HORIZONTAL_EXPANSION = 0.75;
     private static final double KILL_VERTICAL_EXPANSION = 0.65;
     private static final double MAX_BREAK_DISTANCE = 2.6;
@@ -29,18 +31,19 @@ public class ImmortalSnailGoal extends Goal {
     private static final int BLOCK_BREAK_INTERVAL = 30;
     private static final int STUCK_TICKS_BEFORE_BREAK = 100;
     private static final double HORIZONTAL_PROGRESS_SQUARED = 0.04;
+    private static final double VERTICAL_CLIMB_PROGRESS = 0.12;
 
     private final ArmadilloEntity snail;
     private ServerPlayerEntity target;
     private int repathCooldown;
     private int blockBreakCooldown;
-    private int ticksWithoutHorizontalProgress;
-    private Vec3d lastHorizontalPosition;
+    private int ticksWithoutProgress;
+    private Vec3d lastProgressPosition;
+    private boolean wallClimbing;
 
     public ImmortalSnailGoal(ArmadilloEntity snail) {
         this.snail = snail;
         this.setControls(EnumSet.of(Control.MOVE, Control.LOOK));
-        this.snail.getNavigation().setCanSwim(true);
     }
 
     private boolean isOurSnail() {
@@ -97,8 +100,11 @@ public class ImmortalSnailGoal extends Goal {
     public void start() {
         repathCooldown = 0;
         blockBreakCooldown = 0;
-        ticksWithoutHorizontalProgress = 0;
-        lastHorizontalPosition = getHorizontalPosition();
+        ticksWithoutProgress = 0;
+        lastProgressPosition = snail.getPos();
+        wallClimbing = false;
+        snail.getNavigation().setCanSwim(true);
+        snail.setNoGravity(false);
     }
 
     @Override
@@ -106,6 +112,8 @@ public class ImmortalSnailGoal extends Goal {
         target = null;
         snail.getNavigation().stop();
         snail.setSwimming(false);
+        snail.setNoGravity(false);
+        wallClimbing = false;
     }
 
     @Override
@@ -115,7 +123,6 @@ public class ImmortalSnailGoal extends Goal {
         }
 
         snail.getLookControl().lookAt(target, 30.0F, 30.0F);
-        updateProgressTracking();
 
         if (blockBreakCooldown > 0) {
             blockBreakCooldown--;
@@ -127,11 +134,16 @@ public class ImmortalSnailGoal extends Goal {
         }
 
         if (snail.isTouchingWater()) {
+            wallClimbing = false;
+            snail.setNoGravity(false);
             snail.setSwimming(true);
             followCurrentPathThroughWater();
         } else {
             snail.setSwimming(false);
+            updateWallClimbing();
         }
+
+        updateProgressTracking();
 
         if (snail.getBoundingBox()
             .expand(KILL_HORIZONTAL_EXPANSION, KILL_VERTICAL_EXPANSION, KILL_HORIZONTAL_EXPANSION)
@@ -141,20 +153,29 @@ public class ImmortalSnailGoal extends Goal {
         }
     }
 
-    private Vec3d getHorizontalPosition() {
-        return new Vec3d(snail.getX(), 0.0, snail.getZ());
-    }
-
     private void updateProgressTracking() {
-        Vec3d current = getHorizontalPosition();
+        Vec3d current = snail.getPos();
+        if (lastProgressPosition == null) {
+            lastProgressPosition = current;
+            ticksWithoutProgress = 0;
+            return;
+        }
 
-        // Ignore jumping in place: vertical movement must not reset the stuck timer.
-        if (lastHorizontalPosition == null
-            || current.squaredDistanceTo(lastHorizontalPosition) >= HORIZONTAL_PROGRESS_SQUARED) {
-            lastHorizontalPosition = current;
-            ticksWithoutHorizontalProgress = 0;
+        double horizontalDistanceSquared = new Vec3d(
+            current.x - lastProgressPosition.x,
+            0.0,
+            current.z - lastProgressPosition.z
+        ).lengthSquared();
+
+        boolean horizontalProgress = horizontalDistanceSquared >= HORIZONTAL_PROGRESS_SQUARED;
+        boolean verticalClimbProgress = wallClimbing
+            && Math.abs(current.y - lastProgressPosition.y) >= VERTICAL_CLIMB_PROGRESS;
+
+        if (horizontalProgress || verticalClimbProgress) {
+            lastProgressPosition = current;
+            ticksWithoutProgress = 0;
         } else {
-            ticksWithoutHorizontalProgress++;
+            ticksWithoutProgress++;
         }
     }
 
@@ -174,23 +195,56 @@ public class ImmortalSnailGoal extends Goal {
             snail.getNavigation().stop();
         }
 
-        // Break only when the path is incomplete, the snail has made no
-        // horizontal progress for 5 seconds, and it is not simply swimming.
         if (!pathReachesTarget
             && !snail.isTouchingWater()
-            && ticksWithoutHorizontalProgress >= STUCK_TICKS_BEFORE_BREAK
+            && ticksWithoutProgress >= STUCK_TICKS_BEFORE_BREAK
             && blockBreakCooldown <= 0) {
 
             boolean removedBlock = tryBreakBlockDirectlyAhead(serverWorld);
             blockBreakCooldown = BLOCK_BREAK_INTERVAL;
 
             if (removedBlock) {
-                ticksWithoutHorizontalProgress = 0;
-                lastHorizontalPosition = getHorizontalPosition();
+                ticksWithoutProgress = 0;
+                lastProgressPosition = snail.getPos();
             } else {
-                // Retry after the cooldown; do not hammer the same position every repath.
-                ticksWithoutHorizontalProgress = STUCK_TICKS_BEFORE_BREAK / 2;
+                ticksWithoutProgress = STUCK_TICKS_BEFORE_BREAK / 2;
             }
+        }
+    }
+
+    private void updateWallClimbing() {
+        Path path = snail.getNavigation().getCurrentPath();
+        boolean pathNeedsHigherStep = path != null
+            && !path.isFinished()
+            && path.getNodePosition(snail).y > snail.getY() + 0.45;
+
+        boolean targetIsHigher = target.getY() > snail.getY() + 0.45;
+        wallClimbing = snail.horizontalCollision && (targetIsHigher || pathNeedsHigherStep);
+
+        if (wallClimbing) {
+            snail.setNoGravity(true);
+
+            Vec3d horizontalTarget = path != null && !path.isFinished()
+                ? path.getNodePosition(snail)
+                : target.getPos();
+
+            Vec3d direction = new Vec3d(
+                horizontalTarget.x - snail.getX(),
+                0.0,
+                horizontalTarget.z - snail.getZ()
+            );
+
+            Vec3d horizontalVelocity = direction.lengthSquared() > 0.0001
+                ? direction.normalize().multiply(WALL_CLIMB_HORIZONTAL_SPEED)
+                : Vec3d.ZERO;
+
+            snail.setVelocity(
+                horizontalVelocity.x,
+                WALL_CLIMB_SPEED,
+                horizontalVelocity.z
+            );
+        } else {
+            snail.setNoGravity(false);
         }
     }
 
