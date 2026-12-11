@@ -30,6 +30,7 @@ public class ImmortalSnailGoal extends Goal {
     private static final float MAX_BREAK_HARDNESS = 4.5F;
     private static final int BLOCK_BREAK_INTERVAL = 20;
     private static final int STUCK_TICKS_BEFORE_BREAK = 20;
+    private static final double MIN_STUCK_WINDOW_PROGRESS_SQUARED = 0.45 * 0.45;
     private static final double HORIZONTAL_PROGRESS_SQUARED = 0.0064;
     private static final double VERTICAL_CLIMB_PROGRESS = 0.12;
 
@@ -44,6 +45,8 @@ public class ImmortalSnailGoal extends Goal {
     private int blockBreakCooldown;
     private int ticksWithoutProgress;
     private Vec3d lastProgressPosition;
+    private Vec3d stuckWindowStartPosition;
+    private int stuckWindowTicks;
     private BlockPos lastPlannedTarget;
     private boolean routeFailed;
     private boolean wallClimbing;
@@ -114,6 +117,8 @@ public class ImmortalSnailGoal extends Goal {
         blockBreakCooldown = 0;
         ticksWithoutProgress = 0;
         lastProgressPosition = snail.getPos();
+        stuckWindowStartPosition = snail.getPos();
+        stuckWindowTicks = 0;
         lastPlannedTarget = null;
         routeFailed = false;
         wallClimbing = false;
@@ -165,6 +170,7 @@ public class ImmortalSnailGoal extends Goal {
             snail.setSwimming(false);
             updatePlannedPath();
             followPlannedPathOrFallback();
+            updateBlockedClimbBlockBreaking();
         }
 
         updateProgressTracking();
@@ -220,27 +226,6 @@ public class ImmortalSnailGoal extends Goal {
     private void followPlannedPathOrFallback() {
         if (routeFailed || plannedPath.isEmpty()) {
             followSpiderFallback();
-
-            if (routeFailed
-                && !snail.isTouchingWater()
-                && !wallClimbing
-                && !snail.horizontalCollision
-                && ticksWithoutProgress >= STUCK_TICKS_BEFORE_BREAK
-                && blockBreakCooldown <= 0
-                && snail.getWorld() instanceof ServerWorld serverWorld) {
-
-                boolean removedBlock = tryBreakBlockDirectlyAhead(serverWorld);
-                blockBreakCooldown = BLOCK_BREAK_INTERVAL;
-
-                if (removedBlock) {
-                    ticksWithoutProgress = 0;
-                    lastProgressPosition = snail.getPos();
-                    plannedPath = List.of();
-                    planningCooldown = 0;
-                } else {
-                    ticksWithoutProgress = STUCK_TICKS_BEFORE_BREAK / 2;
-                }
-            }
             return;
         }
 
@@ -373,6 +358,61 @@ public class ImmortalSnailGoal extends Goal {
             wallClimbing = false;
             snail.setNoGravity(false);
         }
+    }
+
+
+    /**
+     * Watches movement over a whole interval while the snail is climbing or
+     * colliding. Tiny repeated movements no longer reset the stuck timer:
+     * only meaningful net movement over the interval counts as progress.
+     */
+    private void updateBlockedClimbBlockBreaking() {
+        if (!(snail.getWorld() instanceof ServerWorld serverWorld)) {
+            return;
+        }
+
+        boolean monitorForObstruction = routeFailed
+            || wallClimbing
+            || snail.horizontalCollision
+            || snail.verticalCollision;
+
+        if (!monitorForObstruction) {
+            stuckWindowTicks = 0;
+            stuckWindowStartPosition = snail.getPos();
+            return;
+        }
+
+        if (stuckWindowStartPosition == null) {
+            stuckWindowStartPosition = snail.getPos();
+        }
+
+        stuckWindowTicks++;
+        if (stuckWindowTicks < STUCK_TICKS_BEFORE_BREAK) {
+            return;
+        }
+
+        double netMovementSquared = snail.getPos()
+            .subtract(stuckWindowStartPosition)
+            .lengthSquared();
+
+        if (netMovementSquared < MIN_STUCK_WINDOW_PROGRESS_SQUARED
+            && blockBreakCooldown <= 0) {
+
+            boolean removedBlock = tryBreakBlockDirectlyAhead(serverWorld);
+            blockBreakCooldown = BLOCK_BREAK_INTERVAL;
+
+            if (removedBlock) {
+                ticksWithoutProgress = 0;
+                lastProgressPosition = snail.getPos();
+                plannedPath = List.of();
+                waypointIndex = 0;
+                planningCooldown = 0;
+                routeFailed = false;
+            }
+        }
+
+        stuckWindowStartPosition = snail.getPos();
+        stuckWindowTicks = 0;
     }
 
     private void updateProgressTracking() {
