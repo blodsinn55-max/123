@@ -5,12 +5,12 @@ A server-side Fabric mod for Minecraft Java 1.21.1.
 ## Version A prototype
 
 - Uses a tagged baby armadillo as the snail. No custom client entity or resource pack is required.
-- The server controls targeting, navigation, climbing state, lunges, block breaking, and catch-up teleports.
-- Uses Minecraft's SpiderNavigation as the movement foundation instead of the previous custom 3D A* pathfinder.
+- The server controls targeting, surface navigation, climbing state, block breaking, and catch-up teleports.
+- Uses a custom 3D A* surface graph for floors, walls, and ceilings.
+- A* nodes require a solid supporting block and enough collision-free space for the armadillo.
+- Surface transitions are checked between waypoints so the pathfinder cannot simply cut through solid corners.
 - The tagged snail targets the nearest Survival player.
-- The snail can lunge toward a visible target at short range.
 - If it remains stuck for long enough and is far behind, it searches for a safe position near the target before teleporting.
-- Keeps the limited obstruction breaking behavior from the previous working version.
 - Untagged armadillos keep their normal vanilla behavior.
 
 ## Install
@@ -23,6 +23,6 @@ For singleplayer testing, the mod must also be in the local instance's mods fold
 
 Run `/immortalsnail summon` as a player.
 
-## Note
+## Test status
 
-This is a fresh first prototype of Version A. A successful GitHub build confirms compilation, not in-game behavior. Please test the movement in-game before treating the new AI as finished.
+A successful GitHub Actions build confirms compilation, not in-game behavior. Test wall climbing, corners, ceilings, water exits, and narrow passages in-game before treating the AI as finished.

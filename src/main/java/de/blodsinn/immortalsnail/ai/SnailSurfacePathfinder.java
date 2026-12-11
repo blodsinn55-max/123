@@ -18,10 +18,18 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
+/**
+ * Server-side A* pathfinder over supported surfaces.
+ *
+ * A node represents an air cell and the face of the neighbouring block that
+ * supports the snail. DOWN is a floor, UP is a ceiling, and the four
+ * horizontal directions are walls.
+ */
 public final class SnailSurfacePathfinder {
-    private static final int MAX_EXPANSIONS = 7000;
-    private static final int SEARCH_HORIZONTAL_RADIUS = 26;
-    private static final int SEARCH_VERTICAL_RADIUS = 14;
+    private static final int MAX_EXPANSIONS = 9000;
+    private static final int SEARCH_HORIZONTAL_RADIUS = 28;
+    private static final int SEARCH_VERTICAL_RADIUS = 20;
+    private static final double MAX_CORNER_STEP = 1.45;
 
     public record SurfaceNode(BlockPos airBlock, Direction supportDirection) {
         public SurfaceNode {
@@ -32,184 +40,175 @@ public final class SnailSurfacePathfinder {
     private record OpenNode(SurfaceNode node, double score) {}
 
     public List<Vec3d> findPath(ServerWorld world, Entity entity, Vec3d start, Vec3d destination) {
-        Map<SurfaceNode, Boolean> validityCache = new HashMap<>();
-        Set<SurfaceNode> starts = findNearbyNodes(world, entity, BlockPos.ofFloored(start), 2, validityCache);
-        Set<SurfaceNode> goals = findNearbyNodes(world, entity, BlockPos.ofFloored(destination), 3, validityCache);
-
-        if (starts.isEmpty() || goals.isEmpty()) {
-            return List.of();
-        }
+        BlockPos startBlock = BlockPos.ofFloored(start);
+        Set<SurfaceNode> starts = findNearbyNodes(world, entity, startBlock, 2);
+        Set<SurfaceNode> goals = findNearbyNodes(world, entity, BlockPos.ofFloored(destination), 3);
+        if (starts.isEmpty() || goals.isEmpty()) return List.of();
 
         Set<SurfaceNode> goalSet = new HashSet<>(goals);
         PriorityQueue<OpenNode> open = new PriorityQueue<>(Comparator.comparingDouble(OpenNode::score));
-        Map<SurfaceNode, Double> cost = new HashMap<>();
+        Map<SurfaceNode, Double> costs = new HashMap<>();
         Map<SurfaceNode, SurfaceNode> previous = new HashMap<>();
         Set<SurfaceNode> closed = new HashSet<>();
+        Map<SurfaceNode, Boolean> validityCache = new HashMap<>();
+        Map<SurfaceNode, Vec3d> positionCache = new HashMap<>();
 
-        for (SurfaceNode startNode : starts) {
-            cost.put(startNode, 0.0);
-            open.add(new OpenNode(startNode, heuristic(startNode, goals)));
+        for (SurfaceNode node : starts) {
+            costs.put(node, 0.0);
+            open.add(new OpenNode(node, heuristic(node, goals)));
         }
 
         SurfaceNode reached = null;
         int expanded = 0;
-
         while (!open.isEmpty() && expanded < MAX_EXPANSIONS) {
             SurfaceNode current = open.poll().node();
-            if (!closed.add(current)) {
-                continue;
-            }
-
+            if (!closed.add(current)) continue;
             if (goalSet.contains(current)) {
                 reached = current;
                 break;
             }
-
             expanded++;
-            for (SurfaceNode next : getNeighbours(world, entity, current, validityCache)) {
-                if (closed.contains(next) || !insideSearchArea(next.airBlock(), BlockPos.ofFloored(start))) {
-                    continue;
-                }
 
-                double nextCost = cost.get(current) + movementCost(current, next);
-                if (nextCost >= cost.getOrDefault(next, Double.POSITIVE_INFINITY)) {
-                    continue;
-                }
-
-                cost.put(next, nextCost);
+            for (SurfaceNode next : getNeighbours(world, entity, current, startBlock,
+                validityCache, positionCache)) {
+                if (closed.contains(next)) continue;
+                double nextCost = costs.get(current) + movementCost(current, next, positionCache, entity);
+                if (nextCost >= costs.getOrDefault(next, Double.POSITIVE_INFINITY)) continue;
+                costs.put(next, nextCost);
                 previous.put(next, current);
                 open.add(new OpenNode(next, nextCost + heuristic(next, goals)));
             }
         }
 
-        if (reached == null) {
-            return List.of();
-        }
+        if (reached == null) return List.of();
 
         List<SurfaceNode> nodes = new ArrayList<>();
-        SurfaceNode cursor = reached;
-        nodes.add(cursor);
-        while (previous.containsKey(cursor)) {
-            cursor = previous.get(cursor);
+        for (SurfaceNode cursor = reached; cursor != null; cursor = previous.get(cursor)) {
             nodes.add(cursor);
         }
         Collections.reverse(nodes);
 
         List<Vec3d> points = new ArrayList<>(nodes.size());
-        for (SurfaceNode node : nodes) {
-            points.add(surfacePosition(entity, node));
-        }
-        return points;
+        for (SurfaceNode node : nodes) points.add(position(entity, node, positionCache));
+        return List.copyOf(points);
     }
 
-    private Set<SurfaceNode> findNearbyNodes(ServerWorld world, Entity entity, BlockPos center, int radius, Map<SurfaceNode, Boolean> validityCache) {
+    private Set<SurfaceNode> findNearbyNodes(ServerWorld world, Entity entity, BlockPos center, int radius) {
         Set<SurfaceNode> result = new HashSet<>();
-
+        Map<SurfaceNode, Boolean> cache = new HashMap<>();
         for (int dy = -radius; dy <= radius; dy++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
-                    if (dx * dx + dy * dy + dz * dz > radius * radius + 1) {
-                        continue;
-                    }
-
+                    if (dx * dx + dy * dy + dz * dz > radius * radius + 1) continue;
                     BlockPos air = center.add(dx, dy, dz);
-                    if (!world.isChunkLoaded(air.getX() >> 4, air.getZ() >> 4)) {
-                        continue;
-                    }
-
                     for (Direction support : Direction.values()) {
                         SurfaceNode node = new SurfaceNode(air, support);
-                        if (isValidNodeCached(world, entity, node, validityCache)) {
-                            result.add(node);
-                        }
+                        if (isValidNode(world, entity, node, cache)) result.add(node);
                     }
                 }
             }
         }
-
         return result;
     }
 
-    private List<SurfaceNode> getNeighbours(ServerWorld world, Entity entity, SurfaceNode current, Map<SurfaceNode, Boolean> validityCache) {
-        List<SurfaceNode> result = new ArrayList<>(18);
-
-        // A node can change face while staying in the same air block at a corner.
-        for (Direction support : Direction.values()) {
-            if (support != current.supportDirection()) {
-                SurfaceNode turn = new SurfaceNode(current.airBlock(), support);
-                if (isValidNode(world, entity, turn)) {
-                    result.add(turn);
-                }
-            }
-        }
-
-        // Move one block in any of the six directions, then attach to any
-        // solid face of the new air cell. This creates a true 3D surface graph.
+    private List<SurfaceNode> getNeighbours(
+        ServerWorld world,
+        Entity entity,
+        SurfaceNode current,
+        BlockPos start,
+        Map<SurfaceNode, Boolean> validityCache,
+        Map<SurfaceNode, Vec3d> positionCache
+    ) {
+        List<SurfaceNode> result = new ArrayList<>(24);
         for (Direction move : Direction.values()) {
             BlockPos nextAir = current.airBlock().offset(move);
-            if (!world.isChunkLoaded(nextAir.getX() >> 4, nextAir.getZ() >> 4)) {
-                continue;
-            }
+            if (!insideSearchArea(nextAir, start)) continue;
+            if (!world.isChunkLoaded(nextAir.getX() >> 4, nextAir.getZ() >> 4)) continue;
 
             for (Direction support : Direction.values()) {
                 SurfaceNode next = new SurfaceNode(nextAir, support);
-                if (isValidNode(world, entity, next)) {
-                    result.add(next);
-                }
+                if (!isValidNode(world, entity, next, validityCache)) continue;
+                if (isConnected(world, entity, current, next, positionCache)) result.add(next);
             }
         }
-
         return result;
     }
 
-    private boolean isValidNodeCached(ServerWorld world, Entity entity, SurfaceNode node, Map<SurfaceNode, Boolean> cache) {
-        return cache.computeIfAbsent(node, key -> isValidNode(world, entity, key));
-    }
+    private boolean isConnected(
+        ServerWorld world,
+        Entity entity,
+        SurfaceNode from,
+        SurfaceNode to,
+        Map<SurfaceNode, Vec3d> positionCache
+    ) {
+        Vec3d a = position(entity, from, positionCache);
+        Vec3d b = position(entity, to, positionCache);
+        double distance = a.distanceTo(b);
+        if (distance > MAX_CORNER_STEP) return false;
 
-    private boolean isValidNode(ServerWorld world, Entity entity, SurfaceNode node) {
-        BlockPos supportPos = node.airBlock().offset(node.supportDirection());
-        BlockState supportState = world.getBlockState(supportPos);
-
-        if (!supportState.blocksMovement()
-            || supportState.getCollisionShape(world, supportPos).isEmpty()) {
-            return false;
+        // A face change is only possible around a real block edge/corner.
+        if (from.supportDirection() != to.supportDirection()) {
+            BlockPos aSupport = from.airBlock().offset(from.supportDirection());
+            BlockPos bSupport = to.airBlock().offset(to.supportDirection());
+            int manhattan = Math.abs(aSupport.getX() - bSupport.getX())
+                + Math.abs(aSupport.getY() - bSupport.getY())
+                + Math.abs(aSupport.getZ() - bSupport.getZ());
+            if (manhattan > 2) return false;
         }
 
-        Vec3d position = surfacePosition(entity, node);
-        Box box = makeBox(entity, position);
-
-        return world.isSpaceEmpty(entity, box);
-    }
-
-    private Vec3d surfacePosition(Entity entity, SurfaceNode node) {
-        BlockPos air = node.airBlock();
-        double halfWidth = entity.getWidth() * 0.5;
-        double x = air.getX() + 0.5;
-        double y = air.getY();
-        double z = air.getZ() + 0.5;
-
-        switch (node.supportDirection()) {
-            case DOWN -> { /* floor: feet stay at the bottom of the air cell */ }
-            case UP -> y = air.getY() + 1.0 - entity.getHeight();
-            case WEST -> x = air.getX() + halfWidth;
-            case EAST -> x = air.getX() + 1.0 - halfWidth;
-            case NORTH -> z = air.getZ() + halfWidth;
-            case SOUTH -> z = air.getZ() + 1.0 - halfWidth;
+        // Test the whole short transition, not just its endpoints. This stops
+        // A* from cutting diagonally through a solid corner.
+        int samples = Math.max(2, (int) Math.ceil(distance / 0.20));
+        for (int i = 1; i < samples; i++) {
+            double t = (double) i / samples;
+            Vec3d sample = a.lerp(b, t);
+            Box box = makeBox(entity, sample);
+            BlockPos check = BlockPos.ofFloored(sample);
+            if (!world.isChunkLoaded(check.getX() >> 4, check.getZ() >> 4)
+                || !world.isSpaceEmpty(entity, box)) return false;
         }
-
-        return new Vec3d(x, y, z);
+        return true;
     }
 
-    private Box makeBox(Entity entity, Vec3d feetPosition) {
-        double halfWidth = entity.getWidth() * 0.5;
-        return new Box(
-            feetPosition.x - halfWidth,
-            feetPosition.y,
-            feetPosition.z - halfWidth,
-            feetPosition.x + halfWidth,
-            feetPosition.y + entity.getHeight(),
-            feetPosition.z + halfWidth
-        );
+    private boolean isValidNode(
+        ServerWorld world,
+        Entity entity,
+        SurfaceNode node,
+        Map<SurfaceNode, Boolean> cache
+    ) {
+        return cache.computeIfAbsent(node, key -> {
+            BlockPos supportPos = key.airBlock().offset(key.supportDirection());
+            if (!world.isChunkLoaded(supportPos.getX() >> 4, supportPos.getZ() >> 4)) return false;
+            BlockState support = world.getBlockState(supportPos);
+            if (!support.blocksMovement() || support.getCollisionShape(world, supportPos).isEmpty()) return false;
+            return world.isSpaceEmpty(entity, makeBox(entity, position(entity, key, new HashMap<>())));
+        });
+    }
+
+    private Vec3d position(Entity entity, SurfaceNode node, Map<SurfaceNode, Vec3d> cache) {
+        return cache.computeIfAbsent(node, key -> {
+            BlockPos air = key.airBlock();
+            double halfWidth = entity.getWidth() * 0.5;
+            double x = air.getX() + 0.5;
+            double y = air.getY();
+            double z = air.getZ() + 0.5;
+
+            switch (key.supportDirection()) {
+                case UP -> y = air.getY() + 1.0 - entity.getHeight();
+                case WEST -> x = air.getX() + halfWidth;
+                case EAST -> x = air.getX() + 1.0 - halfWidth;
+                case NORTH -> z = air.getZ() + halfWidth;
+                case SOUTH -> z = air.getZ() + 1.0 - halfWidth;
+                case DOWN -> { }
+            }
+            return new Vec3d(x, y, z);
+        });
+    }
+
+    private Box makeBox(Entity entity, Vec3d feet) {
+        double half = entity.getWidth() * 0.5;
+        return new Box(feet.x - half, feet.y, feet.z - half,
+            feet.x + half, feet.y + entity.getHeight(), feet.z + half);
     }
 
     private boolean insideSearchArea(BlockPos pos, BlockPos start) {
@@ -218,21 +217,23 @@ public final class SnailSurfacePathfinder {
             && Math.abs(pos.getY() - start.getY()) <= SEARCH_VERTICAL_RADIUS;
     }
 
-    private double movementCost(SurfaceNode from, SurfaceNode to) {
-        double distance = Math.sqrt(from.airBlock().getSquaredDistance(to.airBlock()));
-        return distance + (from.supportDirection() == to.supportDirection() ? 0.0 : 0.45);
+    private double movementCost(
+        SurfaceNode from,
+        SurfaceNode to,
+        Map<SurfaceNode, Vec3d> positions,
+        Entity entity
+    ) {
+        double distance = position(entity, from, positions).distanceTo(position(entity, to, positions));
+        return distance + (from.supportDirection() == to.supportDirection() ? 0.0 : 0.35);
     }
 
     private double heuristic(SurfaceNode node, Set<SurfaceNode> goals) {
         double best = Double.POSITIVE_INFINITY;
         for (SurfaceNode goal : goals) {
-            double distance = Math.abs(node.airBlock().getX() - goal.airBlock().getX())
-                + Math.abs(node.airBlock().getY() - goal.airBlock().getY())
-                + Math.abs(node.airBlock().getZ() - goal.airBlock().getZ());
-            if (node.supportDirection() != goal.supportDirection()) {
-                distance += 0.25;
-            }
-            best = Math.min(best, distance);
+            double dx = Math.abs(node.airBlock().getX() - goal.airBlock().getX());
+            double dy = Math.abs(node.airBlock().getY() - goal.airBlock().getY());
+            double dz = Math.abs(node.airBlock().getZ() - goal.airBlock().getZ());
+            best = Math.min(best, dx + dy + dz);
         }
         return best;
     }
