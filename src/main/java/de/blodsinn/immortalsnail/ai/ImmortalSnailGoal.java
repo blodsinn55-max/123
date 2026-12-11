@@ -20,6 +20,7 @@ import java.util.List;
 
 public final class ImmortalSnailGoal extends Goal {
     private static final double TARGET_RANGE = 128.0;
+    private static final int TARGET_REFRESH_INTERVAL_TICKS = 10;
     private static final double SURFACE_SPEED = 0.23;
     private static final double WAYPOINT_REACHED_DISTANCE = 0.32;
     private static final int REPATH_INTERVAL_TICKS = 12;
@@ -36,6 +37,7 @@ public final class ImmortalSnailGoal extends Goal {
     private final SnailSurfacePathfinder pathfinder = new SnailSurfacePathfinder();
 
     private ServerPlayerEntity target;
+    private int targetRefreshCooldown;
     private List<Vec3d> path = List.of();
     private int pathIndex;
     private int repathCooldown;
@@ -91,6 +93,7 @@ public final class ImmortalSnailGoal extends Goal {
         repathCooldown = 0;
         stuckCheckTicks = 0;
         stuckTicks = 0;
+        targetRefreshCooldown = 0;
         teleportCooldown = 0;
         blockBreakCooldown = 0;
         lastStuckCheckPosition = snail.getPos();
@@ -113,11 +116,27 @@ public final class ImmortalSnailGoal extends Goal {
     public void tick() {
         if (!(snail.getWorld() instanceof ServerWorld world)) return;
 
-        if (target == null || !isValidTarget(target)
-            || snail.squaredDistanceTo(target) > TARGET_RANGE * TARGET_RANGE) {
-            target = findNearestTarget(world);
-            path = List.of();
-            repathCooldown = 0;
+        boolean targetNeedsRefresh = target == null
+            || !isValidTarget(target)
+            || snail.squaredDistanceTo(target) > TARGET_RANGE * TARGET_RANGE;
+
+        // Re-evaluate the closest eligible player regularly, so the snail can
+        // change targets when somebody else becomes the nearest player.
+        if (targetNeedsRefresh || --targetRefreshCooldown <= 0) {
+            ServerPlayerEntity nearest = findNearestTarget(world);
+
+            if (nearest != target) {
+                target = nearest;
+                path = List.of();
+                pathIndex = 0;
+                repathCooldown = 0;
+                stuckTicks = 0;
+                stuckCheckTicks = 0;
+                lastStuckCheckPosition = snail.getPos();
+            }
+
+            targetRefreshCooldown = TARGET_REFRESH_INTERVAL_TICKS;
+
             if (target == null) {
                 snail.setVelocity(Vec3d.ZERO);
                 return;
@@ -133,8 +152,22 @@ public final class ImmortalSnailGoal extends Goal {
         if (snail.getBoundingBox()
             .expand(KILL_HORIZONTAL_EXPANSION, KILL_VERTICAL_EXPANSION, KILL_HORIZONTAL_EXPANSION)
             .intersects(target.getBoundingBox())) {
+            // The caught player is removed from the eligible target set.
+            // Keep the snail alive and immediately choose the closest
+            // remaining Survival player.
             target.kill();
-            snail.discard();
+            target = findNearestTarget(world);
+            path = List.of();
+            pathIndex = 0;
+            repathCooldown = 0;
+            targetRefreshCooldown = TARGET_REFRESH_INTERVAL_TICKS;
+            stuckTicks = 0;
+            stuckCheckTicks = 0;
+            lastStuckCheckPosition = snail.getPos();
+
+            if (target == null) {
+                snail.setVelocity(Vec3d.ZERO);
+            }
             return;
         }
 
