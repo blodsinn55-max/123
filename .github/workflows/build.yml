@@ -1,7 +1,7 @@
 name: Build Immortal Snail
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "version-a" ]
   workflow_dispatch:
 jobs:
   build:
@@ -20,9 +20,11 @@ jobs:
           gradle-version: 8.10.2
       - name: Build mod
         run: gradle build --no-daemon
-      - name: Upload JAR
+      - name: Upload gameplay JAR
         uses: actions/upload-artifact@v4
         with:
-          name: ImmortalSnail-Fabric-1.21.1
-          path: build/libs/*.jar
+          name: ImmortalSnail-${{ github.ref_name }}-Fabric-1.21.1
+          path: |
+            build/libs/immortal-snail-*.jar
+            !build/libs/*-sources.jar
           if-no-files-found: error
