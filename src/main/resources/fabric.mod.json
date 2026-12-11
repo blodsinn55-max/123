@@ -3,7 +3,7 @@
   "id": "immortal_snail",
   "version": "${version}",
   "name": "Immortal Snail",
-  "description": "A server-side immortal snail that hunts the nearest player.",
+  "description": "A server-side immortal snail that hunts the nearest Survival player and continues to the next target after a catch.",
   "authors": ["Blodsinn"],
   "environment": "*",
   "entrypoints": { "main": ["de.blodsinn.immortalsnail.ImmortalSnail"] },
