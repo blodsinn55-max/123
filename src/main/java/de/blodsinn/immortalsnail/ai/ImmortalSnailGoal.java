@@ -51,6 +51,8 @@ public class ImmortalSnailGoal extends Goal {
     private BlockPos lastPlannedTarget;
     private boolean routeFailed;
     private boolean wallClimbing;
+    private boolean waterExitMode;
+    private Vec3d shoreExitTarget;
     private int climbingGraceTicks;
 
     public ImmortalSnailGoal(ArmadilloEntity snail) {
@@ -123,6 +125,8 @@ public class ImmortalSnailGoal extends Goal {
         lastPlannedTarget = null;
         routeFailed = false;
         wallClimbing = false;
+        waterExitMode = false;
+        shoreExitTarget = null;
         climbingGraceTicks = 0;
         snail.setNoGravity(false);
     }
@@ -136,6 +140,8 @@ public class ImmortalSnailGoal extends Goal {
         snail.setNoGravity(false);
         snail.setJumping(false);
         wallClimbing = false;
+        waterExitMode = false;
+        shoreExitTarget = null;
     }
 
     @Override
@@ -151,9 +157,50 @@ public class ImmortalSnailGoal extends Goal {
             blockBreakCooldown--;
         }
 
-        if (snail.isTouchingWater()) {
-            // Keep vanilla's swimming path in water. The custom 3D planner takes
-            // over again as soon as the snail leaves the water.
+        // Once the snail starts leaving water for a dry target, keep it in
+        // shore-exit mode until it is fully on solid ground. This prevents the
+        // 3D pathfinder from immediately selecting a submerged wall to climb.
+        if (target.isTouchingWater()) {
+            waterExitMode = false;
+            shoreExitTarget = null;
+        } else if (snail.isTouchingWater()) {
+            waterExitMode = true;
+        }
+
+        if (waterExitMode && !target.isTouchingWater()) {
+            if (!snail.isTouchingWater() && snail.isOnGround()) {
+                waterExitMode = false;
+                shoreExitTarget = null;
+                snail.setSwimming(false);
+                snail.setNoGravity(false);
+                updatePlannedPath();
+                followPlannedPathOrFallback();
+                updateBlockedClimbBlockBreaking();
+            } else {
+                plannedPath = List.of();
+                waypointIndex = 0;
+                routeFailed = false;
+                wallClimbing = false;
+                snail.setNoGravity(false);
+                snail.setSwimming(snail.isTouchingWater());
+                snail.getNavigation().stop();
+
+                if (shoreExitTarget == null || --waterRepathCooldown <= 0) {
+                    shoreExitTarget = findNearestDryShorePosition((ServerWorld) snail.getWorld());
+                    waterRepathCooldown = 10;
+                }
+
+                if (shoreExitTarget != null) {
+                    swimTowardShore(shoreExitTarget);
+                } else {
+                    if (waterRepathCooldown <= 0) {
+                        snail.getNavigation().startMovingTo(target, CHASE_SPEED);
+                        waterRepathCooldown = 10;
+                    }
+                    followCurrentPathThroughWater();
+                }
+            }
+        } else if (snail.isTouchingWater()) {
             plannedPath = List.of();
             waypointIndex = 0;
             routeFailed = false;
@@ -161,28 +208,11 @@ public class ImmortalSnailGoal extends Goal {
             snail.setNoGravity(false);
             snail.setSwimming(true);
 
-            if (!target.isTouchingWater()) {
-                Vec3d shore = findNearestDryShorePosition((ServerWorld) snail.getWorld());
-                if (shore != null) {
-                    // Stop ground navigation from fighting the direct swimming
-                    // movement. Aim for a supported dry position, not the player
-                    // standing beyond the water.
-                    snail.getNavigation().stop();
-                    swimTowardShore(shore);
-                } else {
-                    if (--waterRepathCooldown <= 0) {
-                        snail.getNavigation().startMovingTo(target, CHASE_SPEED);
-                        waterRepathCooldown = 10;
-                    }
-                    followCurrentPathThroughWater();
-                }
-            } else {
-                if (--waterRepathCooldown <= 0) {
-                    snail.getNavigation().startMovingTo(target, CHASE_SPEED);
-                    waterRepathCooldown = 10;
-                }
-                followCurrentPathThroughWater();
+            if (--waterRepathCooldown <= 0) {
+                snail.getNavigation().startMovingTo(target, CHASE_SPEED);
+                waterRepathCooldown = 10;
             }
+            followCurrentPathThroughWater();
         } else {
             snail.setSwimming(false);
             updatePlannedPath();
@@ -491,13 +521,14 @@ public class ImmortalSnailGoal extends Goal {
                     continue;
                 }
 
-                for (int y = -3; y <= 4; y++) {
+                for (int y = -2; y <= 2; y++) {
                     BlockPos feetPos = origin.add(x, y, z);
                     if (!world.isChunkLoaded(feetPos.getX() >> 4, feetPos.getZ() >> 4)) {
                         continue;
                     }
 
-                    if (!world.getBlockState(feetPos).getFluidState().isEmpty()) {
+                    if (!world.getBlockState(feetPos).getFluidState().isEmpty()
+                        || !isAdjacentToWater(world, feetPos)) {
                         continue;
                     }
 
@@ -525,6 +556,21 @@ public class ImmortalSnailGoal extends Goal {
         }
 
         return best;
+    }
+
+    private boolean isAdjacentToWater(ServerWorld world, BlockPos feetPos) {
+        BlockPos[] positions = {
+            feetPos.north(), feetPos.south(), feetPos.east(), feetPos.west(),
+            feetPos.down().north(), feetPos.down().south(),
+            feetPos.down().east(), feetPos.down().west()
+        };
+
+        for (BlockPos pos : positions) {
+            if (!world.getBlockState(pos).getFluidState().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void swimTowardShore(Vec3d shore) {
