@@ -185,7 +185,7 @@ public class ImmortalSnailGoal extends Goal {
                 snail.setSwimming(snail.isTouchingWater());
                 snail.getNavigation().stop();
 
-                if (shoreExitTarget == null || --waterRepathCooldown <= 0) {
+                if (--waterRepathCooldown <= 0) {
                     shoreExitTarget = findNearestDryShorePosition((ServerWorld) snail.getWorld());
                     waterRepathCooldown = 10;
                 }
@@ -193,11 +193,9 @@ public class ImmortalSnailGoal extends Goal {
                 if (shoreExitTarget != null) {
                     swimTowardShore(shoreExitTarget);
                 } else {
-                    if (waterRepathCooldown <= 0) {
-                        snail.getNavigation().startMovingTo(target, CHASE_SPEED);
-                        waterRepathCooldown = 10;
-                    }
-                    followCurrentPathThroughWater();
+                    // If no shoreline candidate is available yet, keep moving
+                    // toward the dry target instead of restarting wall pathfinding.
+                    swimTowardShore(target.getPos());
                 }
             }
         } else if (snail.isTouchingWater()) {
