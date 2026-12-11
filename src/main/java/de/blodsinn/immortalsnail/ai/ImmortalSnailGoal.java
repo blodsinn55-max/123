@@ -160,12 +160,28 @@ public class ImmortalSnailGoal extends Goal {
             snail.setNoGravity(false);
             snail.setSwimming(true);
 
-            if (--waterRepathCooldown <= 0) {
-                snail.getNavigation().startMovingTo(target, CHASE_SPEED);
-                waterRepathCooldown = 10;
+            if (!target.isTouchingWater()) {
+                Vec3d shore = findNearestDryShorePosition((ServerWorld) snail.getWorld());
+                if (shore != null) {
+                    // Stop ground navigation from fighting the direct swimming
+                    // movement. Aim for a supported dry position, not the player
+                    // standing beyond the water.
+                    snail.getNavigation().stop();
+                    swimTowardShore(shore);
+                } else {
+                    if (--waterRepathCooldown <= 0) {
+                        snail.getNavigation().startMovingTo(target, CHASE_SPEED);
+                        waterRepathCooldown = 10;
+                    }
+                    followCurrentPathThroughWater();
+                }
+            } else {
+                if (--waterRepathCooldown <= 0) {
+                    snail.getNavigation().startMovingTo(target, CHASE_SPEED);
+                    waterRepathCooldown = 10;
+                }
+                followCurrentPathThroughWater();
             }
-
-            followCurrentPathThroughWater();
         } else {
             snail.setSwimming(false);
             updatePlannedPath();
@@ -454,6 +470,83 @@ public class ImmortalSnailGoal extends Goal {
         ));
 
         return hit.getType() == HitResult.Type.BLOCK;
+    }
+
+    /**
+     * Finds the closest dry, supported position around the snail. This gives
+     * the swimmer a concrete shoreline destination instead of asking the
+     * ground navigator to route through the water.
+     */
+    private Vec3d findNearestDryShorePosition(ServerWorld world) {
+        BlockPos origin = snail.getBlockPos();
+        double halfWidth = snail.getWidth() * 0.5;
+        Vec3d best = null;
+        double bestDistanceSquared = Double.POSITIVE_INFINITY;
+
+        int radius = 12;
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                if (x * x + z * z > radius * radius) {
+                    continue;
+                }
+
+                for (int y = -3; y <= 4; y++) {
+                    BlockPos feetPos = origin.add(x, y, z);
+                    if (!world.isChunkLoaded(feetPos.getX() >> 4, feetPos.getZ() >> 4)) {
+                        continue;
+                    }
+
+                    if (!world.getBlockState(feetPos).getFluidState().isEmpty()) {
+                        continue;
+                    }
+
+                    double centerX = feetPos.getX() + 0.5;
+                    double centerZ = feetPos.getZ() + 0.5;
+                    Box candidateBox = new Box(
+                        centerX - halfWidth, feetPos.getY(), centerZ - halfWidth,
+                        centerX + halfWidth, feetPos.getY() + snail.getHeight(),
+                        centerZ + halfWidth
+                    );
+
+                    if (!world.isSpaceEmpty(snail, candidateBox)
+                        || world.findSupportingBlockPos(snail, candidateBox).isEmpty()) {
+                        continue;
+                    }
+
+                    Vec3d candidate = new Vec3d(centerX, feetPos.getY(), centerZ);
+                    double distanceSquared = candidate.squaredDistanceTo(snail.getPos());
+                    if (distanceSquared < bestDistanceSquared) {
+                        bestDistanceSquared = distanceSquared;
+                        best = candidate;
+                    }
+                }
+            }
+        }
+
+        return best;
+    }
+
+    private void swimTowardShore(Vec3d shore) {
+        Vec3d horizontal = new Vec3d(
+            shore.x - snail.getX(),
+            0.0,
+            shore.z - snail.getZ()
+        );
+
+        Vec3d horizontalVelocity = horizontal.lengthSquared() > 0.0001
+            ? horizontal.normalize().multiply(WATER_SPEED)
+            : Vec3d.ZERO;
+
+        double verticalDifference = shore.y - snail.getY();
+        double verticalVelocity = Math.max(-0.08, Math.min(0.12, verticalDifference * 0.08));
+
+        // A small upward bias helps the snail reach the water surface instead
+        // of swimming horizontally against the edge of the shore.
+        if (snail.getEyeY() < shore.y + snail.getHeight() * 0.5) {
+            verticalVelocity = Math.max(verticalVelocity, 0.04);
+        }
+
+        snail.setVelocity(horizontalVelocity.x, verticalVelocity, horizontalVelocity.z);
     }
 
     private void followCurrentPathThroughWater() {
