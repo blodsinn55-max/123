@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(MobEntity.class)
 public abstract class MobEntityMixin {
-    private static final double IMMORTAL_SNAIL_FOLLOW_RANGE = 32.0;
+    private static final double IMMORTAL_SNAIL_FOLLOW_RANGE = 128.0;
 
     @Inject(method = "initGoals", at = @At("TAIL"))
     private void immortalSnail$addChaseGoal(CallbackInfo ci) {
@@ -33,24 +33,21 @@ public abstract class MobEntityMixin {
         }
 
         MobEntityAccessor accessor = (MobEntityAccessor) this;
-
         accessor.immortalSnail$getGoalSelector()
             .clear(goal -> !(goal instanceof ImmortalSnailGoal));
         accessor.immortalSnail$getTargetSelector().clear(goal -> true);
 
         if (!(mob.getNavigation() instanceof SpiderNavigation)) {
-            // Configure the per-entity follow range before creating SpiderNavigation,
-            // because its path-search radius is initialized from this attribute.
             EntityAttributeInstance followRange =
                 armadillo.getAttributeInstance(EntityAttributes.GENERIC_FOLLOW_RANGE);
             if (followRange != null) {
                 followRange.setBaseValue(IMMORTAL_SNAIL_FOLLOW_RANGE);
             }
 
-            SpiderNavigation spiderNavigation = new SpiderNavigation(mob, mob.getWorld());
-            spiderNavigation.setCanSwim(true);
-            spiderNavigation.setRangeMultiplier(1.5F);
-            accessor.immortalSnail$setNavigation(spiderNavigation);
+            SpiderNavigation navigation = new SpiderNavigation(mob, mob.getWorld());
+            navigation.setCanSwim(true);
+            navigation.setRangeMultiplier(2.0F);
+            accessor.immortalSnail$setNavigation(navigation);
         }
     }
 }
