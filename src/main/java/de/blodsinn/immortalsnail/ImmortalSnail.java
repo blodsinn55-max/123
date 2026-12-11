@@ -28,6 +28,8 @@ public class ImmortalSnail implements ModInitializer {
                         return 0;
                     }
                     snail.setBaby(true);
+                    var followRange = snail.getAttributeInstance(net.minecraft.entity.attribute.EntityAttributes.GENERIC_FOLLOW_RANGE);
+                    if (followRange != null) followRange.setBaseValue(128.0);
                     snail.setInvulnerable(true);
                     snail.addCommandTag(SNAIL_TAG);
                     snail.refreshPositionAndAngles(player.getX() + 1.0, player.getY(), player.getZ(), player.getYaw(), 0.0F);

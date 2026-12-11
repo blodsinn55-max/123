@@ -19,7 +19,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 
 public final class SnailSurfacePathfinder {
-    private static final int MAX_EXPANSIONS = 12000;
+    private static final int MAX_EXPANSIONS = 7000;
     private static final int SEARCH_HORIZONTAL_RADIUS = 26;
     private static final int SEARCH_VERTICAL_RADIUS = 14;
 
@@ -32,8 +32,9 @@ public final class SnailSurfacePathfinder {
     private record OpenNode(SurfaceNode node, double score) {}
 
     public List<Vec3d> findPath(ServerWorld world, Entity entity, Vec3d start, Vec3d destination) {
-        Set<SurfaceNode> starts = findNearbyNodes(world, entity, BlockPos.ofFloored(start), 2);
-        Set<SurfaceNode> goals = findNearbyNodes(world, entity, BlockPos.ofFloored(destination), 3);
+        Map<SurfaceNode, Boolean> validityCache = new HashMap<>();
+        Set<SurfaceNode> starts = findNearbyNodes(world, entity, BlockPos.ofFloored(start), 2, validityCache);
+        Set<SurfaceNode> goals = findNearbyNodes(world, entity, BlockPos.ofFloored(destination), 3, validityCache);
 
         if (starts.isEmpty() || goals.isEmpty()) {
             return List.of();
@@ -65,7 +66,7 @@ public final class SnailSurfacePathfinder {
             }
 
             expanded++;
-            for (SurfaceNode next : getNeighbours(world, entity, current)) {
+            for (SurfaceNode next : getNeighbours(world, entity, current, validityCache)) {
                 if (closed.contains(next) || !insideSearchArea(next.airBlock(), BlockPos.ofFloored(start))) {
                     continue;
                 }
@@ -101,7 +102,7 @@ public final class SnailSurfacePathfinder {
         return points;
     }
 
-    private Set<SurfaceNode> findNearbyNodes(ServerWorld world, Entity entity, BlockPos center, int radius) {
+    private Set<SurfaceNode> findNearbyNodes(ServerWorld world, Entity entity, BlockPos center, int radius, Map<SurfaceNode, Boolean> validityCache) {
         Set<SurfaceNode> result = new HashSet<>();
 
         for (int dy = -radius; dy <= radius; dy++) {
@@ -118,7 +119,7 @@ public final class SnailSurfacePathfinder {
 
                     for (Direction support : Direction.values()) {
                         SurfaceNode node = new SurfaceNode(air, support);
-                        if (isValidNode(world, entity, node)) {
+                        if (isValidNodeCached(world, entity, node, validityCache)) {
                             result.add(node);
                         }
                     }
@@ -129,7 +130,7 @@ public final class SnailSurfacePathfinder {
         return result;
     }
 
-    private List<SurfaceNode> getNeighbours(ServerWorld world, Entity entity, SurfaceNode current) {
+    private List<SurfaceNode> getNeighbours(ServerWorld world, Entity entity, SurfaceNode current, Map<SurfaceNode, Boolean> validityCache) {
         List<SurfaceNode> result = new ArrayList<>(18);
 
         // A node can change face while staying in the same air block at a corner.
@@ -159,6 +160,10 @@ public final class SnailSurfacePathfinder {
         }
 
         return result;
+    }
+
+    private boolean isValidNodeCached(ServerWorld world, Entity entity, SurfaceNode node, Map<SurfaceNode, Boolean> cache) {
+        return cache.computeIfAbsent(node, key -> isValidNode(world, entity, key));
     }
 
     private boolean isValidNode(ServerWorld world, Entity entity, SurfaceNode node) {

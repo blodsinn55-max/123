@@ -141,7 +141,7 @@ public final class ImmortalSnailGoal extends Goal {
             return;
         }
 
-        if (repathCooldown <= 0 || path.isEmpty() || pathIndex >= path.size()) {
+        if (repathCooldown <= 0 || (!path.isEmpty() && pathIndex >= path.size())) {
             calculatePath(world);
             repathCooldown = REPATH_INTERVAL_TICKS;
         } else {
@@ -162,11 +162,11 @@ public final class ImmortalSnailGoal extends Goal {
         List<Vec3d> newPath = pathfinder.findPath(world, snail, snail.getPos(), targetPosition);
         if (!newPath.isEmpty()) {
             path = newPath;
-            pathIndex = Math.min(1, path.size() - 1);
+            pathIndex = 0;
         } else if (path.isEmpty()) {
-            // No surface route found yet: stop rather than letting vanilla
-            // navigation pull the snail away from the surface graph.
+            // No surface route found: let gravity keep the mob from floating.
             snail.setVelocity(Vec3d.ZERO);
+            snail.setNoGravity(false);
         }
     }
 

@@ -3,7 +3,7 @@
   "package": "de.blodsinn.immortalsnail.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "MobEntityMixin",
+    "ArmadilloEntityMixin",
     "MobEntityAccessor",
     "LivingEntityMixin",
     "JumpControlMixin"
