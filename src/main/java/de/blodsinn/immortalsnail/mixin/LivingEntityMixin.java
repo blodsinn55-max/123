@@ -1,5 +1,7 @@
 package de.blodsinn.immortalsnail.mixin;
 
+import de.blodsinn.immortalsnail.SnailSurfaceAccess;
+
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.passive.ArmadilloEntity;
 import net.minecraft.util.math.Direction;
