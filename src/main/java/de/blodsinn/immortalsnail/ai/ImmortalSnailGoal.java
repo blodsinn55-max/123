@@ -224,6 +224,16 @@ public final class ImmortalSnailGoal extends Goal {
         }
 
         SnailSurfacePathfinder.SurfaceNode nextNode = path.get(pathIndex);
+
+        // Update the synchronized surface orientation before moving along this
+        // edge. Previously it changed only after reaching a waypoint, so the
+        // rendered armadillo stayed upright during the entire wall transition.
+        // The server remains authoritative; this value is only used by the
+        // client renderer and climbing-state mixin.
+        surfaceAccess().immortalSnail$setSurfaceDirectionId(
+            nextNode.supportDirection().getId()
+        );
+
         Vec3d waypoint = pathfinder.getNodePosition(snail, nextNode);
         Vec3d difference = waypoint.subtract(position);
 
