@@ -1,7 +1,6 @@
 package de.blodsinn.immortalsnail;
 
 import com.mojang.brigadier.Command;
-import de.blodsinn.immortalsnail.mixin.SnailSurfaceAccess;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.entity.EntityType;
