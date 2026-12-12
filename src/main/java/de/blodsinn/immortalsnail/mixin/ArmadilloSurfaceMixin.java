@@ -1,5 +1,7 @@
 package de.blodsinn.immortalsnail.mixin;
 
+import de.blodsinn.immortalsnail.SnailSurfaceAccess;
+
 import net.minecraft.entity.data.DataTracker;
 import net.minecraft.entity.data.TrackedData;
 import net.minecraft.entity.data.TrackedDataHandlerRegistry;
