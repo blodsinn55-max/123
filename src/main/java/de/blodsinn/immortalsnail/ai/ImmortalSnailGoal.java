@@ -1,7 +1,7 @@
 package de.blodsinn.immortalsnail.ai;
 
 import de.blodsinn.immortalsnail.ImmortalSnail;
-import de.blodsinn.immortalsnail.mixin.SnailSurfaceAccess;
+import de.blodsinn.immortalsnail.SnailSurfaceAccess;
 import net.minecraft.block.BlockState;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.passive.ArmadilloEntity;
