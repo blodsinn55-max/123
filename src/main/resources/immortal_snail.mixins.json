@@ -4,9 +4,13 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "ArmadilloEntityMixin",
+    "ArmadilloSurfaceMixin",
     "MobEntityAccessor",
     "LivingEntityMixin",
     "JumpControlMixin"
+  ],
+  "client": [
+    "ArmadilloRenderMixin"
   ],
   "injectors": {
     "defaultRequire": 1

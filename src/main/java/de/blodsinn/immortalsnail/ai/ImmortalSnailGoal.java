@@ -1,6 +1,7 @@
 package de.blodsinn.immortalsnail.ai;
 
 import de.blodsinn.immortalsnail.ImmortalSnail;
+import de.blodsinn.immortalsnail.mixin.SnailSurfaceAccess;
 import net.minecraft.block.BlockState;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.passive.ArmadilloEntity;
@@ -11,6 +12,7 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
 import net.minecraft.world.RaycastContext;
@@ -38,7 +40,7 @@ public final class ImmortalSnailGoal extends Goal {
 
     private ServerPlayerEntity target;
     private int targetRefreshCooldown;
-    private List<Vec3d> path = List.of();
+    private List<SnailSurfacePathfinder.SurfaceNode> path = List.of();
     private int pathIndex;
     private int repathCooldown;
     private int stuckCheckTicks;
@@ -54,6 +56,10 @@ public final class ImmortalSnailGoal extends Goal {
 
     private boolean isOurSnail() {
         return snail.getCommandTags().contains(ImmortalSnail.SNAIL_TAG);
+    }
+
+    private SnailSurfaceAccess surfaceAccess() {
+        return (SnailSurfaceAccess) snail;
     }
 
     private boolean isValidTarget(ServerPlayerEntity player) {
@@ -110,6 +116,7 @@ public final class ImmortalSnailGoal extends Goal {
         snail.setNoGravity(false);
         snail.setVelocity(Vec3d.ZERO);
         snail.getNavigation().stop();
+        surfaceAccess().immortalSnail$setSurfaceDirectionId(-1);
     }
 
     @Override
@@ -120,11 +127,8 @@ public final class ImmortalSnailGoal extends Goal {
             || !isValidTarget(target)
             || snail.squaredDistanceTo(target) > TARGET_RANGE * TARGET_RANGE;
 
-        // Re-evaluate the closest eligible player regularly, so the snail can
-        // change targets when somebody else becomes the nearest player.
         if (targetNeedsRefresh || --targetRefreshCooldown <= 0) {
             ServerPlayerEntity nearest = findNearestTarget(world);
-
             if (nearest != target) {
                 target = nearest;
                 path = List.of();
@@ -136,7 +140,6 @@ public final class ImmortalSnailGoal extends Goal {
             }
 
             targetRefreshCooldown = TARGET_REFRESH_INTERVAL_TICKS;
-
             if (target == null) {
                 snail.setVelocity(Vec3d.ZERO);
                 return;
@@ -144,17 +147,12 @@ public final class ImmortalSnailGoal extends Goal {
         }
 
         snail.setNoGravity(true);
-        snail.getLookControl().lookAt(target, 30.0F, 30.0F);
-
         if (teleportCooldown > 0) teleportCooldown--;
         if (blockBreakCooldown > 0) blockBreakCooldown--;
 
         if (snail.getBoundingBox()
             .expand(KILL_HORIZONTAL_EXPANSION, KILL_VERTICAL_EXPANSION, KILL_HORIZONTAL_EXPANSION)
             .intersects(target.getBoundingBox())) {
-            // The caught player is removed from the eligible target set.
-            // Keep the snail alive and immediately choose the closest
-            // remaining Survival player.
             target.kill();
             target = findNearestTarget(world);
             path = List.of();
@@ -164,10 +162,7 @@ public final class ImmortalSnailGoal extends Goal {
             stuckTicks = 0;
             stuckCheckTicks = 0;
             lastStuckCheckPosition = snail.getPos();
-
-            if (target == null) {
-                snail.setVelocity(Vec3d.ZERO);
-            }
+            if (target == null) snail.setVelocity(Vec3d.ZERO);
             return;
         }
 
@@ -185,16 +180,24 @@ public final class ImmortalSnailGoal extends Goal {
     private void calculatePath(ServerWorld world) {
         Vec3d destination = target.getPos();
         Vec3d toward = destination.subtract(snail.getPos());
-        if (toward.length() > 22.0) destination = snail.getPos().add(toward.normalize().multiply(22.0));
+        if (toward.length() > 22.0) {
+            destination = snail.getPos().add(toward.normalize().multiply(22.0));
+        }
 
-        List<Vec3d> calculated = pathfinder.findPath(world, snail, snail.getPos(), destination);
+        List<SnailSurfacePathfinder.SurfaceNode> calculated =
+            pathfinder.findPath(world, snail, snail.getPos(), destination);
+
         if (!calculated.isEmpty()) {
             path = calculated;
-            pathIndex = Math.min(1, path.size() - 1);
-        } else if (path.isEmpty()) {
-            // Do not let a failed search leave the snail drifting in mid-air.
+            // Do not skip the first node. The first node is the verified
+            // connection between the snail's real position and the surface graph.
+            pathIndex = 0;
+        } else {
+            path = List.of();
+            pathIndex = 0;
             snail.setVelocity(Vec3d.ZERO);
-            snail.setNoGravity(false);
+            // Keep gravity disabled: dropping off a wall because one path
+            // search failed would destroy the attachment state.
         }
     }
 
@@ -204,14 +207,25 @@ public final class ImmortalSnailGoal extends Goal {
             return;
         }
 
-        Vec3d waypoint = path.get(pathIndex);
-        Vec3d difference = waypoint.subtract(snail.getPos());
-        while (difference.lengthSquared() < WAYPOINT_REACHED_DISTANCE * WAYPOINT_REACHED_DISTANCE
-            && pathIndex < path.size() - 1) {
+        Vec3d position = snail.getPos();
+        while (pathIndex < path.size()) {
+            SnailSurfacePathfinder.SurfaceNode node = path.get(pathIndex);
+            Vec3d waypoint = pathfinder.getNodePosition(snail, node);
+            if (position.squaredDistanceTo(waypoint)
+                >= WAYPOINT_REACHED_DISTANCE * WAYPOINT_REACHED_DISTANCE) break;
+
+            surfaceAccess().immortalSnail$setSurfaceDirectionId(node.supportDirection().getId());
             pathIndex++;
-            waypoint = path.get(pathIndex);
-            difference = waypoint.subtract(snail.getPos());
         }
+
+        if (pathIndex >= path.size()) {
+            snail.setVelocity(Vec3d.ZERO);
+            return;
+        }
+
+        SnailSurfacePathfinder.SurfaceNode nextNode = path.get(pathIndex);
+        Vec3d waypoint = pathfinder.getNodePosition(snail, nextNode);
+        Vec3d difference = waypoint.subtract(position);
 
         if (difference.lengthSquared() < 0.0001) {
             snail.setVelocity(Vec3d.ZERO);
@@ -219,8 +233,13 @@ public final class ImmortalSnailGoal extends Goal {
         }
 
         Vec3d desired = difference.normalize().multiply(SURFACE_SPEED);
-        Vec3d current = snail.getVelocity();
-        Vec3d smoothed = current.multiply(0.42).add(desired.multiply(0.58));
+        if (Math.abs(desired.x) + Math.abs(desired.z) > 0.0001) {
+            float yaw = (float) (MathHelper.atan2(desired.z, desired.x) * 57.2957763671875) - 90.0F;
+            snail.setYaw(yaw);
+            snail.setHeadYaw(yaw);
+        }
+
+        Vec3d smoothed = snail.getVelocity().multiply(0.42).add(desired.multiply(0.58));
         snail.setVelocity(smoothed);
         snail.velocityModified = true;
     }
@@ -228,7 +247,7 @@ public final class ImmortalSnailGoal extends Goal {
     private void updateStuckDetection(ServerWorld world) {
         if (++stuckCheckTicks < STUCK_CHECK_INTERVAL_TICKS) return;
         double movedSquared = snail.getPos().squaredDistanceTo(lastStuckCheckPosition);
-        boolean hasNextWaypoint = !path.isEmpty() && pathIndex < path.size() - 1;
+        boolean hasNextWaypoint = !path.isEmpty() && pathIndex < path.size();
         if (hasNextWaypoint && movedSquared < 0.16) stuckTicks += STUCK_CHECK_INTERVAL_TICKS;
         else stuckTicks = 0;
 
@@ -279,6 +298,7 @@ public final class ImmortalSnailGoal extends Goal {
                 snail.requestTeleport(x, y, z);
                 snail.setVelocity(Vec3d.ZERO);
                 snail.setNoGravity(true);
+                surfaceAccess().immortalSnail$setSurfaceDirectionId(0);
                 return true;
             }
         }

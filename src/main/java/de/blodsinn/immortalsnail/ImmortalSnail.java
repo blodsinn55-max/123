@@ -1,6 +1,7 @@
 package de.blodsinn.immortalsnail;
 
 import com.mojang.brigadier.Command;
+import de.blodsinn.immortalsnail.mixin.SnailSurfaceAccess;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.entity.EntityType;
@@ -8,6 +9,7 @@ import net.minecraft.entity.passive.ArmadilloEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
+import net.minecraft.util.math.Direction;
 
 import static net.minecraft.server.command.CommandManager.literal;
 
@@ -32,6 +34,7 @@ public class ImmortalSnail implements ModInitializer {
                     if (followRange != null) followRange.setBaseValue(128.0);
                     snail.setInvulnerable(true);
                     snail.addCommandTag(SNAIL_TAG);
+                    ((SnailSurfaceAccess) snail).immortalSnail$setSurfaceDirectionId(Direction.DOWN.getId());
                     snail.refreshPositionAndAngles(player.getX() + 1.0, player.getY(), player.getZ(), player.getYaw(), 0.0F);
                     if (!world.spawnEntity(snail)) {
                         context.getSource().sendError(Text.literal("The Immortal Snail could not be spawned."));
