@@ -1,5 +1,7 @@
 package de.blodsinn.immortalsnail.mixin;
 
+import de.blodsinn.immortalsnail.SnailSurfaceAccess;
+
 import net.minecraft.client.render.entity.LivingEntityRenderer;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.LivingEntity;
