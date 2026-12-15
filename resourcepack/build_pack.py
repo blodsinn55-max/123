@@ -47,9 +47,24 @@ for part_name in sorted(hidden_parts - found_parts):
         "submodels": [],
     })
 
-# Move the complete snail model forward and down toward the ground.
+# The remaining 3x2x3 block appears to be the vanilla armadillo body.
+# First replace that vanilla body with an invisible part, then attach the
+# complete snail model to the same body pivot as an additional model.
 body = next(part for part in model["models"] if part.get("part") == "body")
 body["translate"] = [0, 4, -5]
+body["attach"] = True
+body["id"] = "snail_body"
+
+hidden_vanilla_body = {
+    "part": "body",
+    "id": "hide_vanilla_body",
+    "attach": False,
+    "scale": 0.0,
+    "boxes": [],
+    "submodels": [],
+}
+body_index = model["models"].index(body)
+model["models"].insert(body_index, hidden_vanilla_body)
 
 # Slow existing animation time loops to half speed.
 for animation in model.get("animations", []):
