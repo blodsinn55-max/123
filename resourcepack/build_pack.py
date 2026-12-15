@@ -8,22 +8,26 @@ out.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(io.BytesIO(source)) as original:
     files = {name: original.read(name) for name in original.namelist()}
 
-old_path = "assets/minecraft/optifine/cem/armadillo.jem"
-model = json.loads(files[old_path])
+base_path = "assets/minecraft/optifine/cem/armadillo.jem"
 snail_path = "assets/minecraft/optifine/cem/armadillo2.jem"
+model = json.loads(files[base_path])
+
+# The snail model is an alternative model, not the default armadillo model.
+# Do not create an empty armadillo.jem: with EMF's base-model requirement disabled,
+# armadillo2.jem is selected only for entities whose custom name is exactly "snail".
 model["texture"] = "textures/entity/snail.png"
 
-# Hide the vanilla armadillo head; the snail's head remains in its custom body hierarchy.
+# Keep the vanilla armadillo head part empty; the snail head is part of the custom body.
 for part in model.get("models", []):
     if part.get("part") == "head":
         part["boxes"] = []
         part["submodels"] = []
 
-# Move the complete snail root slightly down and forward.
+# Move the main body group, which parents the snail's complete custom model.
 body = next(part for part in model["models"] if part.get("part") == "body")
 body["translate"] = [0, -1, -1]
 
-# Slow every existing animation loop to half speed.
+# Slow all existing animation time loops to half speed.
 for animation in model.get("animations", []):
     for key, expression in list(animation.items()):
         animation[key] = re.sub(
@@ -32,16 +36,16 @@ for animation in model.get("animations", []):
             expression,
         )
 
-# Base model file required by EMF for numbered variants; vanilla remains the default.
-files[old_path] = json.dumps({"models": []}, indent=2).encode()
-files[snail_path] = json.dumps(model, indent=2).encode()
+# Remove the default override. EMF will use vanilla for unmatching armadillos.
+files.pop(base_path, None)
+files[snail_path] = json.dumps(model, indent=2).encode("utf-8")
 files["assets/minecraft/optifine/cem/armadillo.properties"] = (
-    "# Use the snail model only for armadillos named exactly 'snail'.\n"
+    "# Apply the snail model only to armadillos named exactly 'snail'.\n"
     "models.1=2\n"
     "name.1=snail\n"
 ).encode()
 
-# A dedicated texture prevents ordinary armadillos from inheriting the snail texture.
+# Keep the custom snail texture under its own name.
 old_texture = "assets/minecraft/textures/entity/armadillo.png"
 if old_texture in files:
     files["assets/minecraft/textures/entity/snail.png"] = files.pop(old_texture)
@@ -52,9 +56,12 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as result:
 
 with zipfile.ZipFile(out) as check:
     names = set(check.namelist())
+    assert base_path not in names, "No empty base model must be shipped"
     assert snail_path in names
     assert "assets/minecraft/optifine/cem/armadillo.properties" in names
     assert "assets/minecraft/textures/entity/snail.png" in names
-    assert old_texture not in names
-    json.loads(check.read(snail_path))
+    parsed = json.loads(check.read(snail_path))
+    assert parsed.get("models")
+    expressions = [e for a in parsed.get("animations", []) for e in a.values()]
+    assert any("time / 88.333200" in e or "time / 160.000000" in e for e in expressions)
 print(f"Created and validated {out}")
