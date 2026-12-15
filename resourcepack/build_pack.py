@@ -17,16 +17,24 @@ model = json.loads(files[base_path])
 # armadillo2.jem is selected only for entities whose custom name is exactly "snail".
 model["texture"] = "textures/entity/snail.png"
 
-# Keep the vanilla armadillo head part empty; the snail head is part of the custom body.
+# Hide the vanilla armadillo head part.
 for part in model.get("models", []):
     if part.get("part") == "head":
         part["boxes"] = []
         part["submodels"] = []
         part["scale"] = 0
 
-# Move the main body group, which parents the snail's complete custom model.
+# Remove the snail head assembly (head, eyes, and antennae), keeping shell and foot.
 body = next(part for part in model["models"] if part.get("part") == "body")
-body["translate"] = [0, 1, -1]
+root = next(part for part in body.get("submodels", []) if part.get("id") == "root")
+root["submodels"] = [
+    child for child in root.get("submodels", [])
+    if child.get("id") != "head"
+]
+
+# Move the complete snail model forward and slightly downward.
+body = next(part for part in model["models"] if part.get("part") == "body")
+body["translate"] = [0, 2, -5]
 
 # Slow all existing animation time loops to half speed.
 for animation in model.get("animations", []):
