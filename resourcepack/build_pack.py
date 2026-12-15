@@ -22,10 +22,11 @@ for part in model.get("models", []):
     if part.get("part") == "head":
         part["boxes"] = []
         part["submodels"] = []
+        part["scale"] = 0
 
 # Move the main body group, which parents the snail's complete custom model.
 body = next(part for part in model["models"] if part.get("part") == "body")
-body["translate"] = [0, -1, -1]
+body["translate"] = [0, 1, -1]
 
 # Slow all existing animation time loops to half speed.
 for animation in model.get("animations", []):
