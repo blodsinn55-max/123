@@ -24,14 +24,6 @@ for part in model.get("models", []):
         part["submodels"] = []
         part["scale"] = 0
 
-# Remove the snail head assembly (head, eyes, and antennae), keeping shell and foot.
-body = next(part for part in model["models"] if part.get("part") == "body")
-root = next(part for part in body.get("submodels", []) if part.get("id") == "root")
-root["submodels"] = [
-    child for child in root.get("submodels", [])
-    if child.get("id") != "head"
-]
-
 # Move the complete snail model forward and slightly downward.
 body = next(part for part in model["models"] if part.get("part") == "body")
 body["translate"] = [0, 2, -5]
