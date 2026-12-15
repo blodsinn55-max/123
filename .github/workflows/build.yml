@@ -1,4 +1,4 @@
-name: Build Immortal Snail
+name: Build Immortal Snail and Resource Pack
 on:
   push:
     branches: [ "main", "version-a" ]
@@ -27,4 +27,12 @@ jobs:
           path: |
             build/libs/immortal-snail-*.jar
             !build/libs/*-sources.jar
+          if-no-files-found: error
+      - name: Build Lissachatina Fulica EMF pack
+        run: python3 resourcepack/build_pack.py
+      - name: Upload Lissachatina Fulica resource pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lissachatina-Fulica-EMF-1.21.1
+          path: dist/Lissachatina_Fulica_EMF_1.21.1.zip
           if-no-files-found: error
