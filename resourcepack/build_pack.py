@@ -22,11 +22,12 @@ for part in model.get("models", []):
     if part.get("part") == "head":
         part["boxes"] = []
         part["submodels"] = []
-        part["scale"] = 0
+        part["scale"] = 0.001
+        part["translate"] = [0, 8, 0]
 
 # Move the complete snail model forward and slightly downward.
 body = next(part for part in model["models"] if part.get("part") == "body")
-body["translate"] = [0, 2, -5]
+body["translate"] = [0, 4, -5]
 
 # Slow all existing animation time loops to half speed.
 for animation in model.get("animations", []):
@@ -63,6 +64,14 @@ with zipfile.ZipFile(out) as check:
     assert "assets/minecraft/textures/entity/snail.png" in names
     parsed = json.loads(check.read(snail_path))
     assert parsed.get("models")
+    hidden_head = next(p for p in parsed["models"] if p.get("part") == "head")
+    assert hidden_head.get("scale") == 0.001
+    assert hidden_head.get("translate") == [0, 8, 0]
+    body_part = next(p for p in parsed["models"] if p.get("part") == "body")
+    assert body_part.get("translate") == [0, 4, -5]
+    body_root = next(p for p in body_part.get("submodels", []) if p.get("id") == "root")
+    snail_head = next(p for p in body_root.get("submodels", []) if p.get("id") == "head")
+    assert snail_head.get("boxes") and snail_head.get("submodels")
     expressions = [e for a in parsed.get("animations", []) for e in a.values()]
     assert any("time / 88.333200" in e or "time / 160.000000" in e for e in expressions)
 print(f"Created and validated {out}")
